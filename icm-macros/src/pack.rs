@@ -221,7 +221,7 @@ pub fn derive_pack_with(
         );
         let code = pack_struct(ctx, struct_def, arg, &type_name)
             .map_err(foundry_compilers::error::SolcError::msg)?;
-        state.record_pack(struct_def.span, generated);
+        state.record_pack(ctx, struct_def, generated)?;
 
         let path = ctx
             .sources
@@ -268,7 +268,7 @@ pub fn derive_pack_with(
         );
         let code = pack_enum(enum_def, arg, &type_name)
             .map_err(foundry_compilers::error::SolcError::msg)?;
-        state.record_pack(enum_def.span, generated);
+        state.record_pack(ctx, enum_def, generated)?;
 
         let path = ctx
             .sources

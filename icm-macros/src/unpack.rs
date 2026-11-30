@@ -268,7 +268,7 @@ pub fn derive_unpack_with(
         );
         let code = methods::unpack_struct(ctx, struct_def, arg, &type_name)
             .map_err(foundry_compilers::error::SolcError::msg)?;
-        state.record_unpack(struct_def.span, generated);
+        state.record_unpack(ctx, struct_def, generated)?;
 
         let path = ctx
             .sources
@@ -315,7 +315,7 @@ pub fn derive_unpack_with(
         );
         let code = methods::unpack_enum(enum_def, arg, &type_name)
             .map_err(foundry_compilers::error::SolcError::msg)?;
-        state.record_unpack(enum_def.span, generated);
+        state.record_unpack(ctx, enum_def, generated)?;
 
         let path = ctx
             .sources
