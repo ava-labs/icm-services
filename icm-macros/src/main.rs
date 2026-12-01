@@ -1,4 +1,5 @@
 mod common;
+mod fuzz;
 mod orchestrator;
 mod pack;
 mod solhint;

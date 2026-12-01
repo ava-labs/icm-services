@@ -18,6 +18,7 @@ library Messages {
         bytes cache;
         // #[pack(method="encodeTag")]
         // #[unpack(method="decodeTag")]
+        // #[fuzz(method="fuzzTag")]
         bytes4 tag;
         // #[pack(length=uint8)]
         // #[unpack(length=uint8)]

@@ -21,6 +21,7 @@ use solar::sema::Gcx;
 use solar::sema::hir::{self, ContractId, SourceId};
 
 use crate::common::LengthSpec;
+use crate::fuzz::{self, record_fuzz_annotations};
 use crate::pack::derive_pack_with;
 use crate::unpack::derive_unpack_with;
 
@@ -68,6 +69,9 @@ pub struct GeneratedFn {
 pub struct ItemRecord {
     pub pack: Option<GeneratedFn>,
     pub unpack: Option<GeneratedFn>,
+    /// The `#[fuzz(...)]` annotation of each struct field in declaration order. Empty when no
+    /// field has one, and for enums.
+    pub fuzz: Vec<fuzz::FieldArgs>,
 }
 
 /// An annotated HIR item: where it is defined, which is all [`PackState`] needs to record it.
@@ -180,6 +184,16 @@ impl PackState<Original> {
         Ok(())
     }
 
+    pub fn record_fuzz(
+        &mut self,
+        ctx: &Gcx,
+        item: &impl HirItem,
+        fields: Vec<fuzz::FieldArgs>,
+    ) -> foundry_compilers::error::Result<()> {
+        self.entry(ctx, item)?.fuzz = fields;
+        Ok(())
+    }
+
     fn entry(
         &mut self,
         ctx: &Gcx,
@@ -230,6 +244,7 @@ fn run_rules(
     let mut state = PackState::default();
     derive_pack_with(ctx, data, &mut state)?;
     derive_unpack_with(ctx, data, &mut state)?;
+    record_fuzz_annotations(ctx, data, &mut state)?;
     state
         .into_expanded(ctx, data)
         .map_err(foundry_compilers::error::SolcError::msg)
@@ -293,8 +308,9 @@ mod tests {
                 .and_then(|key| key.expand(ctx, data))
                 .map_err(foundry_compilers::error::SolcError::msg)?;
             if let Some(record) = state.get(key) {
+                let fuzz: Vec<_> = record.fuzz.iter().map(|f| f.method.as_deref()).collect();
                 captured.push(format!(
-                    "{name}: {} | {}",
+                    "{name}: {} | {} | fuzz {fuzz:?}",
                     describe("pack", &record.pack).unwrap_or_default(),
                     describe("unpack", &record.unpack).unwrap_or_default(),
                 ));
@@ -373,11 +389,13 @@ mod tests {
             captured,
             vec![
                 "Kind: pack packKind in Messages [public] calldata=false [] \
-                 | unpack unpackKind in Messages [public] calldata=false []",
+                 | unpack unpackKind in Messages [public] calldata=false [] \
+                 | fuzz []",
                 "Header: pack encodeHeader in Messages [internal] calldata=false \
                  [Auto, Auto, Skipped, Method, Auto(Type(Uint(1)))] \
                  | unpack decodeHeader in Messages [internal] calldata=true \
-                 [Auto, Auto, Skipped, Method, Auto(Type(Uint(1)))]",
+                 [Auto, Auto, Skipped, Method, Auto(Type(Uint(1)))] \
+                 | fuzz [None, None, None, Some(\"fuzzTag\"), None]",
             ]
         );
     }
