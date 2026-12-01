@@ -20,6 +20,7 @@ use solar::ast::Span;
 use solar::sema::Gcx;
 use solar::sema::hir::{self, ContractId, SourceId};
 
+use crate::common::LengthSpec;
 use crate::pack::derive_pack_with;
 use crate::unpack::derive_unpack_with;
 
@@ -32,6 +33,15 @@ pub enum FieldMode {
     Method,
     /// Not written (`pack(ignore)`) or not read (`unpack(default)`).
     Skipped,
+}
+
+/// How one direction of the generated code handles a single field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldRecord {
+    pub mode: FieldMode,
+    /// The field's `length` annotation, if it had one. Only meaningful for dynamically sized
+    /// fields: it is what a generator has to respect for the generated function to accept a value.
+    pub length: Option<LengthSpec>,
 }
 
 /// What a rule generated for one item: enough to emit a correct call to the function and to
@@ -50,7 +60,7 @@ pub struct GeneratedFn {
     /// needs the original bytes must pass a copy.
     pub calldata: bool,
     /// One entry per struct field in declaration order. Empty for enums.
-    pub fields: Vec<FieldMode>,
+    pub fields: Vec<FieldRecord>,
 }
 
 /// Everything recorded about one annotated item.
@@ -253,9 +263,18 @@ mod tests {
                 let contract = g
                     .contract
                     .map_or("-".to_string(), |id| ctx.hir.contract(id).name.to_string());
+                let fields = g
+                    .fields
+                    .iter()
+                    .map(|f| match &f.length {
+                        Some(length) => format!("{:?}({length:?})", f.mode),
+                        None => format!("{:?}", f.mode),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 format!(
-                    "{direction} {} in {contract} [{}] calldata={} {:?}",
-                    g.fn_name, g.visibility, g.calldata, g.fields
+                    "{direction} {} in {contract} [{}] calldata={} [{fields}]",
+                    g.fn_name, g.visibility, g.calldata
                 )
             })
         };
@@ -356,9 +375,9 @@ mod tests {
                 "Kind: pack packKind in Messages [public] calldata=false [] \
                  | unpack unpackKind in Messages [public] calldata=false []",
                 "Header: pack encodeHeader in Messages [internal] calldata=false \
-                 [Auto, Auto, Skipped, Method] \
+                 [Auto, Auto, Skipped, Method, Auto(Type(Uint(1)))] \
                  | unpack decodeHeader in Messages [internal] calldata=true \
-                 [Auto, Auto, Skipped, Method]",
+                 [Auto, Auto, Skipped, Method, Auto(Type(Uint(1)))]",
             ]
         );
     }

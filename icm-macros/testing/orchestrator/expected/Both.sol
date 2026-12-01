@@ -19,6 +19,9 @@ library Messages {
         // #[pack(method="encodeTag")]
         // #[unpack(method="decodeTag")]
         bytes4 tag;
+        // #[pack(length=uint8)]
+        // #[unpack(length=uint8)]
+        bytes payload;
     }
 
     function encodeTag(bytes4 tag) internal pure returns (bytes memory) {
@@ -30,7 +33,12 @@ library Messages {
     }
 
     function encodeHeader(Header memory obj) internal pure returns (bytes memory) {
-        return abi.encodePacked(abi.encodePacked(obj.height), packKind(obj.kind), encodeTag(obj.tag));
+        return abi.encodePacked(
+            abi.encodePacked(obj.height),
+            packKind(obj.kind),
+            encodeTag(obj.tag),
+            abi.encodePacked(uint8(obj.payload.length), obj.payload)
+        );
     }
 
     function packKind(Kind obj) public pure returns (bytes memory) {
@@ -59,6 +67,13 @@ library Messages {
             data = data[read:];
         }
         result.tag = tag;
+        bytes memory payload;
+        {
+            uint256 length = uint256(uint8(bytes1(data[0:1])));
+            payload = bytes(data[1:length + 1]);
+            data = data[1 + length:];
+        }
+        result.payload = payload;
 
         return (_initial_length - data.length, result);
         /* solhint-enable var-name-mixedcase */

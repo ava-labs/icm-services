@@ -127,9 +127,9 @@ use reforge::PreprocessingData;
 use solar::sema::Gcx;
 use solar::sema::hir::ContractId;
 
-use crate::common::{insertion_point, qualified_type_name, trigger_location};
-use crate::orchestrator::{FieldMode, GeneratedFn, PackState};
-use crate::unpack::hooks::UnpackArgs;
+use crate::common::{Validated, insertion_point, qualified_type_name, trigger_location};
+use crate::orchestrator::{FieldMode, FieldRecord, GeneratedFn, PackState};
+use crate::unpack::hooks::{FieldArgs, UnpackArgs};
 use crate::unpack::methods::unpack_fn_name;
 
 /// Describes the function generated from `args`, for recording in the [`PackState`].
@@ -140,19 +140,22 @@ fn generated_fn(args: &UnpackArgs, item_name: &str, placed_in: Option<ContractId
         contract: placed_in,
         visibility: args.visibility.clone(),
         calldata: args.calldata,
-        fields: args
-            .fields
-            .iter()
-            .map(|field| {
-                if field.default {
-                    FieldMode::Skipped
-                } else if field.method.is_some() {
-                    FieldMode::Method
-                } else {
-                    FieldMode::Auto
-                }
-            })
-            .collect(),
+        fields: args.fields.iter().map(FieldRecord::from).collect(),
+    }
+}
+
+impl From<&FieldArgs<Validated>> for FieldRecord {
+    fn from(field: &FieldArgs<Validated>) -> Self {
+        Self {
+            mode: if field.default {
+                FieldMode::Skipped
+            } else if field.method.is_some() {
+                FieldMode::Method
+            } else {
+                FieldMode::Auto
+            },
+            length: field.length.clone(),
+        }
     }
 }
 

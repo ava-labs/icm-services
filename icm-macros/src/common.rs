@@ -34,7 +34,7 @@ impl ValidationState for Validated {
 
 /// Represents a Solidity integer type used as a length/count prefix.
 /// The default is `Uint(32)`, corresponding to the implicit `uint256` encoding.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LengthType {
     /// An unsigned integer type (e.g. `uint32`), with the byte width as the inner value.
     Uint(usize),
@@ -88,7 +88,7 @@ impl LengthType {
 }
 
 /// How the length/count of a dynamically sized field is encoded on the wire.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LengthSpec {
     /// The payload is prefixed with its length/count, encoded as this Solidity integer type.
     Type(LengthType),

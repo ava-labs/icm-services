@@ -19,6 +19,9 @@ library Messages {
         // #[pack(method="encodeTag")]
         // #[unpack(method="decodeTag")]
         bytes4 tag;
+        // #[pack(length=uint8)]
+        // #[unpack(length=uint8)]
+        bytes payload;
     }
 
     function encodeTag(bytes4 tag) internal pure returns (bytes memory) {
