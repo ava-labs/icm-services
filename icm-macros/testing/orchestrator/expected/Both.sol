@@ -33,6 +33,11 @@ library Messages {
         return (4, bytes4(data));
     }
 
+    function fuzzTag(uint256 seed) internal pure returns (bytes4 tag, uint256 next) {
+        next = seed;
+        tag = bytes4(bytes32(next));
+    }
+
     function encodeHeader(Header memory obj) internal pure returns (bytes memory) {
         return abi.encodePacked(
             abi.encodePacked(obj.height),
@@ -82,5 +87,26 @@ library Messages {
 
     function unpackKind(bytes memory data) public pure returns (uint256, Kind) {
         return (1, Kind(uint8(data[0])));
+    }
+
+    function fuzzHeader(uint256 seed) internal pure returns (Header memory x, uint256 next) {
+        next = seed;
+        next = uint256(keccak256(abi.encode(next)));
+        x.height = uint64(next);
+        next = uint256(keccak256(abi.encode(next)));
+        x.kind = Kind(uint8(next % 2));
+        (x.tag, next) = fuzzTag(next);
+        {
+            next = uint256(keccak256(abi.encode(next)));
+            bytes memory data0 = new bytes(next % 256);
+            for (uint256 index0; index0 < data0.length;) {
+                next = uint256(keccak256(abi.encode(next)));
+                data0[index0] = bytes1(uint8(next));
+                unchecked {
+                    ++index0;
+                }
+            }
+            x.payload = data0;
+        }
     }
 }

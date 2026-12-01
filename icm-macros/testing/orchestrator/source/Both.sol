@@ -32,4 +32,9 @@ library Messages {
     function decodeTag(bytes memory data) internal pure returns (uint256, bytes4) {
         return (4, bytes4(data));
     }
+
+    function fuzzTag(uint256 seed) internal pure returns (bytes4 tag, uint256 next) {
+        next = seed;
+        tag = bytes4(bytes32(next));
+    }
 }

@@ -9,16 +9,27 @@
 //! itself, such as a struct that has no macros of its own. The function takes the stream state
 //! and returns the value and the advanced state, exactly like a generated factory:
 //! `function name(uint256 next) pure returns (T memory value, uint256 next)`.
+//!
+//! The factory is `function fuzz{Name}(uint256 seed) internal pure returns (Name memory,
+//! uint256)`, placed next to the struct's `pack` function, with no visibility keyword at file
+//! level. Being `internal` and unused, it adds nothing to deployed bytecode.
+//!
+//! A struct gets no factory when it has a field the rule cannot build and no `#[fuzz(method)]`
+//! for it, or when it contains a struct that gets none. Each such struct is reported on stderr
+//! with the reason, and is otherwise unaffected. A `#[fuzz(method)]` that names a function that
+//! does not exist is reported by `solc`, against that annotation.
 
-// Nothing calls the builder yet: the factories are still being written.
-#[allow(dead_code)]
 mod builder;
 mod hooks;
+
+use std::collections::HashSet;
 
 use reforge::PreprocessingData;
 use solar::sema::Gcx;
 
-use crate::orchestrator::PackState;
+use crate::common::{insertion_point, trigger_location};
+use crate::orchestrator::{MacroKey, PackState};
+use builder::{Call, Emitter};
 
 pub use hooks::FieldArgs;
 
@@ -37,4 +48,137 @@ pub fn record_fuzz_annotations(
         }
     }
     Ok(())
+}
+
+/// Reports on stderr that `name` gets no factory, and why.
+fn warn_skipped(name: impl std::fmt::Display, reason: &str) {
+    eprintln!("warning: no fuzz factory for `{name}`: {reason}");
+}
+
+/// Generates a factory for every struct that has both `pack` and `unpack` generated, placed next
+/// to its `pack` function.
+///
+/// A factory calls the factories of the structs it contains, so a struct only gets one if every
+/// struct it calls gets one too. A struct that cannot is reported on stderr and skipped.
+pub fn derive_fuzz_with(
+    ctx: &Gcx,
+    data: &mut PreprocessingData<'_>,
+    state: &PackState,
+) -> foundry_compilers::error::Result<()> {
+    let mut candidates = Vec::new();
+    for id in ctx.hir.strukt_ids() {
+        let struct_def = ctx.hir.strukt(id);
+        let key = MacroKey::from_span(ctx, struct_def.source, struct_def.span)
+            .map_err(foundry_compilers::error::SolcError::msg)?;
+        let Some(record) = state.get(key) else {
+            continue;
+        };
+        let (Some(pack), Some(_)) = (&record.pack, &record.unpack) else {
+            continue;
+        };
+        match Emitter::new(ctx, struct_def, record, pack.contract) {
+            Ok(emitter) => candidates.push((id, pack.contract, emitter)),
+            Err(reason) => warn_skipped(struct_def.name, &reason),
+        }
+    }
+
+    // Start from nothing and keep adding the structs whose calls all go to structs already added,
+    // until nothing changes. A struct that contains itself is therefore never added.
+    let mut buildable = HashSet::new();
+    loop {
+        let before = buildable.len();
+        for (id, _, emitter) in &candidates {
+            let ready = emitter.recursive_calls().all(|call| match call {
+                Call::Generated(dep) => buildable.contains(&dep),
+                Call::Custom => true,
+            });
+            if ready {
+                buildable.insert(*id);
+            }
+        }
+        if buildable.len() == before {
+            break;
+        }
+    }
+
+    for (id, placed_in, emitter) in candidates {
+        let struct_def = ctx.hir.strukt(id);
+        if !buildable.contains(&id) {
+            let missing = emitter.recursive_calls().find_map(|call| match call {
+                Call::Generated(dep) if !buildable.contains(&dep) => Some(ctx.hir.strukt(dep).name),
+                _ => None,
+            });
+            let reason = missing.map_or_else(
+                || "it calls a factory that cannot be built".to_string(),
+                |dep| format!("it needs a factory for `{dep}`, which has none"),
+            );
+            warn_skipped(struct_def.name, &reason);
+            continue;
+        }
+
+        let (target_source_id, insertion_offset) = insertion_point(
+            ctx,
+            placed_in,
+            struct_def.contract,
+            struct_def.source,
+            struct_def.span,
+        )
+        .map_err(foundry_compilers::error::SolcError::msg)?;
+        let struct_trigger =
+            trigger_location(ctx, data, struct_def.source, struct_def.span, "#[pack");
+
+        let path = ctx
+            .sources
+            .get(target_source_id)
+            .unwrap()
+            .file
+            .name
+            .as_real()
+            .unwrap();
+        let parts = emitter.parts();
+        let last = parts.len() - 1;
+        for (position, part) in parts.into_iter().enumerate() {
+            // Code that calls a hand-written function is attributed to the annotation naming it,
+            // and the rest to the annotation that caused the factory to be derived.
+            let trigger = match part.fuzz_field {
+                Some(index) => {
+                    let field = ctx.hir.variable(struct_def.fields[index]);
+                    trigger_location(ctx, data, field.source, field.span, "#[fuzz")
+                }
+                None => struct_trigger.clone(),
+            };
+            let mut text = part.text;
+            if position == 0 {
+                text.insert_str(0, "\n\n");
+            }
+            if position == last {
+                text.push('\n');
+            }
+            if let Some(entry) = data.entry(path, &text) {
+                entry
+                    .with("fuzz", trigger)
+                    .insert(insertion_offset)
+                    .map_err(foundry_compilers::error::SolcError::msg)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::orchestrator::derive_all;
+
+    #[test]
+    fn matches_fixtures() {
+        let mismatched = "testing/fuzz/mismatched";
+        let _ = std::fs::remove_dir_all(mismatched);
+        std::fs::create_dir_all(mismatched).expect("Failed to create mismatched dir");
+        reforge::testing::MacroTest::new()
+            .source("testing/fuzz/source")
+            .expected("testing/fuzz/expected")
+            .mismatches(mismatched)
+            .run(&[derive_all])
+            .expect("Test suite failed");
+    }
 }

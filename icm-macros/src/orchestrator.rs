@@ -7,8 +7,10 @@
 //! therefore read whatever the rules before it recorded, and that order is spelled out in
 //! [`derive_all`] rather than implied by registration order.
 //!
-//! The individual rules (`derive_pack`, `derive_unpack`) remain callable on their own, with a
-//! throwaway [`PackState`], so they can still be tested in isolation.
+//! The rules are `derive_pack` and `derive_unpack`, which generate the functions, then the fuzz
+//! rule, which reads the `#[fuzz(...)]` annotations into the state and generates a factory for
+//! each struct that has both functions. `derive_pack` and `derive_unpack` remain callable on their
+//! own, with a throwaway [`PackState`], so they can still be tested in isolation.
 
 use std::collections::BTreeMap;
 
@@ -21,7 +23,7 @@ use solar::sema::Gcx;
 use solar::sema::hir::{self, ContractId, SourceId};
 
 use crate::common::LengthSpec;
-use crate::fuzz::{self, record_fuzz_annotations};
+use crate::fuzz::{self, derive_fuzz_with, record_fuzz_annotations};
 use crate::pack::derive_pack_with;
 use crate::unpack::derive_unpack_with;
 
@@ -275,6 +277,7 @@ fn run_rules(
     derive_pack_with(ctx, data, &mut state)?;
     derive_unpack_with(ctx, data, &mut state)?;
     record_fuzz_annotations(ctx, data, &mut state)?;
+    derive_fuzz_with(ctx, data, &state)?;
     state
         .into_expanded(ctx, data)
         .map_err(foundry_compilers::error::SolcError::msg)

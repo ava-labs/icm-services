@@ -62,23 +62,31 @@ enum FieldFactory {
 }
 
 /// A function a factory calls to build part of a value.
-pub enum Call<'a> {
+pub enum Call {
     /// The generated factory of a struct.
     Generated(StructId),
-    /// A hand-written function, named in `#[fuzz(method = ...)]`.
-    Custom(&'a str),
+    /// A hand-written function, named in `#[fuzz(method = ...)]`. It exists by the author's
+    /// promise, so nothing about it needs to be tracked.
+    Custom,
+}
+
+/// A piece of a factory function that is inserted on its own.
+pub struct Part {
+    pub text: String,
+    /// The index of the field whose `#[fuzz(method = ...)]` this piece calls, if it does.
+    pub fuzz_field: Option<usize>,
 }
 
 impl FieldFactory {
     /// The functions this field's value is built by.
-    fn calls(&self) -> impl Iterator<Item = Call<'_>> {
-        let (custom, generated): (Option<&str>, &[StructId]) = match self {
-            Self::Skipped => (None, &[]),
-            Self::Custom(method) => (Some(method), &[]),
-            Self::Generated(structs) => (None, structs),
+    fn calls(&self) -> impl Iterator<Item = Call> {
+        let (custom, generated): (bool, &[StructId]) = match self {
+            Self::Skipped => (false, &[]),
+            Self::Custom(_) => (true, &[]),
+            Self::Generated(structs) => (false, structs),
         };
         custom
-            .map(Call::Custom)
+            .then_some(Call::Custom)
             .into_iter()
             .chain(generated.iter().map(|&id| Call::Generated(id)))
     }
@@ -190,12 +198,16 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
     }
 
     /// Every function the factory calls.
-    pub fn recursive_calls(&self) -> impl Iterator<Item = Call<'_>> {
+    pub fn recursive_calls(&self) -> impl Iterator<Item = Call> + '_ {
         self.factories.iter().flat_map(FieldFactory::calls)
     }
 
-    /// The whole factory function.
-    pub fn function(&self) -> String {
+    /// The factory function, in the pieces that are inserted one after the other.
+    ///
+    /// An error in generated code is reported against the annotation that its insertion is
+    /// attributed to. The call to a hand-written function is its own piece, so that a missing
+    /// function is reported against the `#[fuzz(method = ...)]` that names it.
+    pub fn parts(&self) -> Vec<Part> {
         let fn_name = fuzz_fn_name(self.struct_def.name.as_str());
         let type_name = qualified_type_name(
             self.ctx,
@@ -211,11 +223,21 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
         let Names {
             value, seed, next, ..
         } = &self.names;
-        let body = self.fields();
-        format!(
+        let header = format!(
             "function {fn_name}(uint256 {seed}) {vis}pure returns ({type_name} memory {value}, \
-             uint256 {next}) {{\n    {next} = {seed};{body}\n}}"
-        )
+             uint256 {next}) {{\n    {next} = {seed};"
+        );
+
+        let mut parts = vec![Part {
+            text: header,
+            fuzz_field: None,
+        }];
+        parts.extend(self.fields());
+        parts.push(Part {
+            text: "\n}".to_string(),
+            fuzz_field: None,
+        });
+        parts
     }
 
     /// Decides how each field of `struct_def` is built, or describes the field that cannot be.
@@ -281,10 +303,10 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
         qualified_type_name(ctx, &custom_type_name(ctx, id), contract, placed_in)
     }
 
-    /// The statements that build every field of the struct.
-    fn fields(&self) -> String {
+    /// The statements that build the fields of the struct, a piece for each field that is built.
+    fn fields(&self) -> Vec<Part> {
         let Names { value, next, .. } = &self.names;
-        let mut body = String::new();
+        let mut parts = Vec::new();
         let fields = self.struct_def.fields.iter().zip(&self.factories);
         for (index, (&field_id, factory)) in fields.enumerate() {
             let field = self.ctx.hir.variable(field_id);
@@ -292,16 +314,22 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
             let target = format!("{value}.{name}");
             match factory {
                 FieldFactory::Skipped => {}
-                FieldFactory::Custom(method) => {
-                    body.push_str(&format!("\n    ({target}, {next}) = {method}({next});"));
-                }
+                FieldFactory::Custom(method) => parts.push(Part {
+                    text: format!("\n    ({target}, {next}) = {method}({next});"),
+                    fuzz_field: Some(index),
+                }),
                 FieldFactory::Generated(_) => {
                     let length = self.record.field_length(index);
-                    self.value(&field.ty, &target, length, 0, &mut body);
+                    let mut text = String::new();
+                    self.value(&field.ty, &target, length, 0, &mut text);
+                    parts.push(Part {
+                        text,
+                        fuzz_field: None,
+                    });
                 }
             }
         }
-        body
+        parts
     }
 
     /// Appends the statements that assign a generated value of type `ty` to `target`. `length`

@@ -1,0 +1,741 @@
+pragma solidity ^0.8.30;
+
+library Lengths {
+    uint256 internal constant HASH_LENGTH = 32;
+}
+
+// #[pack()]
+// #[unpack()]
+enum Mode {
+    First,
+    Second,
+    Third
+}
+
+function packMode(Mode obj) pure returns (bytes memory) {
+    return abi.encodePacked(obj);
+}
+
+function unpackMode(bytes memory data) pure returns (uint256, Mode) {
+    return (1, Mode(uint8(data[0])));
+}
+
+// Every primitive kind, a dynamic value of each sort, and an enum.
+// #[pack()]
+// #[unpack()]
+struct Primitives {
+    bool flag;
+    address owner;
+    uint32 count;
+    int64 delta;
+    bytes16 tag;
+    bytes payload;
+    string label;
+    Mode mode;
+}
+
+function packPrimitives(Primitives memory obj) pure returns (bytes memory) {
+    return abi.encodePacked(
+        abi.encodePacked(obj.flag),
+        abi.encodePacked(obj.owner),
+        abi.encodePacked(obj.count),
+        abi.encodePacked(obj.delta),
+        abi.encodePacked(obj.tag),
+        abi.encodePacked(obj.payload.length, obj.payload),
+        abi.encodePacked(bytes(obj.label).length, obj.label),
+        packMode(obj.mode)
+    );
+}
+
+function unpackPrimitives(bytes memory data) pure returns (uint256, Primitives memory) {
+    /* solhint-disable no-inline-assembly */
+    /* solhint-disable var-name-mixedcase */
+    uint256 _initial_length;
+    assembly { _initial_length := mload(data) }
+    Primitives memory result;
+
+    bool flag;
+    assembly {
+        flag := shr(248, mload(add(data, 32)))
+    }
+    assembly {
+        let _data_new_len := sub(mload(data), 1)
+        data := add(data, 1)
+        mstore(data, _data_new_len)
+    }
+    result.flag = flag;
+    address owner;
+    assembly {
+        owner := shr(96, mload(add(data, 32)))
+    }
+    assembly {
+        let _data_new_len := sub(mload(data), 20)
+        data := add(data, 20)
+        mstore(data, _data_new_len)
+    }
+    result.owner = owner;
+    uint32 count;
+    assembly {
+        count := shr(224, mload(add(data, 32)))
+    }
+    assembly {
+        let _data_new_len := sub(mload(data), 4)
+        data := add(data, 4)
+        mstore(data, _data_new_len)
+    }
+    result.count = count;
+    int64 delta;
+    assembly {
+        delta := sar(192, mload(add(data, 32)))
+    }
+    assembly {
+        let _data_new_len := sub(mload(data), 8)
+        data := add(data, 8)
+        mstore(data, _data_new_len)
+    }
+    result.delta = delta;
+    bytes16 tag;
+    assembly {
+        tag := and(mload(add(data, 32)), shl(128, not(0)))
+    }
+    assembly {
+        let _data_new_len := sub(mload(data), 16)
+        data := add(data, 16)
+        mstore(data, _data_new_len)
+    }
+    result.tag = tag;
+    bytes memory payload;
+    {
+        uint256 data_length;
+        assembly { data_length := mload(add(data, 32)) }
+        payload = new bytes(data_length);
+        assembly {
+            mcopy(add(payload, 32), add(data, 64), data_length)
+            let _data_orig_len := mload(data)
+            data := add(data, add(32, data_length))
+            mstore(data, sub(_data_orig_len, add(32, data_length)))
+        }
+    }
+    result.payload = payload;
+    string memory label;
+    {
+        uint256 data_length;
+        assembly { data_length := mload(add(data, 32)) }
+        label = string(new bytes(data_length));
+        assembly {
+            mcopy(add(label, 32), add(data, 64), data_length)
+            let _data_orig_len := mload(data)
+            data := add(data, add(32, data_length))
+            mstore(data, sub(_data_orig_len, add(32, data_length)))
+        }
+    }
+    result.label = label;
+    Mode mode;
+    {
+        uint256 _len_before;
+        assembly { _len_before := mload(data) }
+        uint256 read;
+        (read, mode) = unpackMode(data);
+        assembly {
+            data := add(data, read)
+            mstore(data, sub(_len_before, read))
+        }
+    }
+    result.mode = mode;
+    uint256 _final_length;
+    assembly { _final_length := mload(data) }
+    return (_initial_length - _final_length, result);
+    /* solhint-enable no-inline-assembly */
+    /* solhint-enable var-name-mixedcase */
+}
+
+function fuzzPrimitives(uint256 seed) pure returns (Primitives memory x, uint256 next) {
+    next = seed;
+    next = uint256(keccak256(abi.encode(next)));
+    x.flag = (next & 1) == 1;
+    next = uint256(keccak256(abi.encode(next)));
+    x.owner = address(uint160(next));
+    next = uint256(keccak256(abi.encode(next)));
+    x.count = uint32(next);
+    next = uint256(keccak256(abi.encode(next)));
+    x.delta = int64(int256(next));
+    next = uint256(keccak256(abi.encode(next)));
+    x.tag = bytes16(bytes32(next));
+    {
+        next = uint256(keccak256(abi.encode(next)));
+        bytes memory data0 = new bytes(next % 41);
+        for (uint256 index0; index0 < data0.length;) {
+            next = uint256(keccak256(abi.encode(next)));
+            data0[index0] = bytes1(uint8(next));
+            unchecked {
+                ++index0;
+            }
+        }
+        x.payload = data0;
+    }
+    {
+        next = uint256(keccak256(abi.encode(next)));
+        bytes memory data0 = new bytes(next % 41);
+        for (uint256 index0; index0 < data0.length;) {
+            next = uint256(keccak256(abi.encode(next)));
+            data0[index0] = bytes1(uint8(next));
+            unchecked {
+                ++index0;
+            }
+        }
+        x.label = string(data0);
+    }
+    next = uint256(keccak256(abi.encode(next)));
+    x.mode = Mode(uint8(next % 3));
+}
+
+// Lengths that the factory has to respect.
+// #[pack()]
+// #[unpack()]
+struct Sizes {
+    // #[pack(length=uint8)]
+    // #[unpack(length=uint8)]
+    bytes capped;
+    // #[pack(length=2)]
+    // #[unpack(length=2)]
+    address[] pair;
+    // #[pack(length=Lengths.HASH_LENGTH)]
+    // #[unpack(length=Lengths.HASH_LENGTH)]
+    bytes hash;
+}
+
+function packSizes(Sizes memory obj) pure returns (bytes memory) {
+    /* solhint-disable var-name-mixedcase */
+
+    require(obj.pair.length == (2), "packSizes: invalid pair length");
+    bytes memory pair_bytes;
+    require(obj.hash.length == (Lengths.HASH_LENGTH), "packSizes: invalid hash length");
+    {
+        uint256 pair_0_count = obj.pair.length;
+        for (uint256 i_0 = 0; i_0 < pair_0_count;) {
+            bytes memory pair_1_bytes;
+            pair_1_bytes = abi.encodePacked(obj.pair[i_0]);
+            pair_bytes = abi.encodePacked(pair_bytes, pair_1_bytes);
+            unchecked {
+                ++i_0;
+            }
+        }
+    }
+    return
+        abi.encodePacked(abi.encodePacked(uint8(obj.capped.length), obj.capped), pair_bytes, abi.encodePacked(obj.hash));
+    /* solhint-enable var-name-mixedcase */
+}
+
+function unpackSizes(bytes memory data) pure returns (uint256, Sizes memory) {
+    /* solhint-disable no-inline-assembly */
+    /* solhint-disable var-name-mixedcase */
+    uint256 _initial_length;
+    assembly { _initial_length := mload(data) }
+    Sizes memory result;
+
+    bytes memory capped;
+    {
+        uint256 data_length;
+        assembly { data_length := shr(248, mload(add(data, 32))) }
+        capped = new bytes(data_length);
+        assembly {
+            mcopy(add(capped, 32), add(data, 33), data_length)
+            let _data_orig_len := mload(data)
+            data := add(data, add(1, data_length))
+            mstore(data, sub(_data_orig_len, add(1, data_length)))
+        }
+    }
+    result.capped = capped;
+    address[] memory pair;
+    {
+        uint256 length = 2;
+
+        pair = new address[](length);
+        for (uint256 i = 0; i < length;) {
+            address pair_1;
+            assembly {
+                pair_1 := shr(96, mload(add(data, 32)))
+            }
+            assembly {
+                let _data_new_len := sub(mload(data), 20)
+                data := add(data, 20)
+                mstore(data, _data_new_len)
+            }
+            pair[i] = pair_1;
+            unchecked {
+                ++i;
+            }
+        }
+    }
+    result.pair = pair;
+    bytes memory hash;
+    {
+        uint256 length = Lengths.HASH_LENGTH;
+        require(length <= data.length, "unpackSizes: data too short for hash");
+        hash = new bytes(length);
+        assembly {
+            mcopy(add(hash, 32), add(data, 32), length)
+            let _data_orig_len := mload(data)
+            data := add(data, length)
+            mstore(data, sub(_data_orig_len, length))
+        }
+    }
+    result.hash = hash;
+    uint256 _final_length;
+    assembly { _final_length := mload(data) }
+    return (_initial_length - _final_length, result);
+    /* solhint-enable no-inline-assembly */
+    /* solhint-enable var-name-mixedcase */
+}
+
+function fuzzSizes(uint256 seed) pure returns (Sizes memory x, uint256 next) {
+    next = seed;
+    {
+        next = uint256(keccak256(abi.encode(next)));
+        bytes memory data0 = new bytes(next % 256);
+        for (uint256 index0; index0 < data0.length;) {
+            next = uint256(keccak256(abi.encode(next)));
+            data0[index0] = bytes1(uint8(next));
+            unchecked {
+                ++index0;
+            }
+        }
+        x.capped = data0;
+    }
+    {
+        address[] memory items0 = new address[]((2));
+        for (uint256 index0; index0 < items0.length;) {
+            next = uint256(keccak256(abi.encode(next)));
+            items0[index0] = address(uint160(next));
+            unchecked {
+                ++index0;
+            }
+        }
+        x.pair = items0;
+    }
+    {
+        bytes memory data0 = new bytes((Lengths.HASH_LENGTH));
+        for (uint256 index0; index0 < data0.length;) {
+            next = uint256(keccak256(abi.encode(next)));
+            data0[index0] = bytes1(uint8(next));
+            unchecked {
+                ++index0;
+            }
+        }
+        x.hash = data0;
+    }
+}
+
+// Nested structs, arrays of structs and arrays of arrays.
+// #[pack()]
+// #[unpack()]
+struct Nested {
+    Primitives inner;
+    Primitives[] list;
+    uint256[][] matrix;
+}
+
+function packNested(Nested memory obj) pure returns (bytes memory) {
+    /* solhint-disable var-name-mixedcase */
+
+    bytes memory list_bytes;
+    bytes memory matrix_bytes;
+    {
+        uint256 list_0_count = obj.list.length;
+        list_bytes = abi.encodePacked(list_0_count);
+        for (uint256 i_0 = 0; i_0 < list_0_count;) {
+            bytes memory list_1_bytes;
+            list_1_bytes = packPrimitives(obj.list[i_0]);
+            list_bytes = abi.encodePacked(list_bytes, list_1_bytes);
+            unchecked {
+                ++i_0;
+            }
+        }
+    }
+    {
+        uint256 matrix_0_count = obj.matrix.length;
+        matrix_bytes = abi.encodePacked(matrix_0_count);
+        for (uint256 i_0 = 0; i_0 < matrix_0_count;) {
+            bytes memory matrix_1_bytes;
+
+            uint256 matrix_1_count = obj.matrix[i_0].length;
+            matrix_1_bytes = abi.encodePacked(matrix_1_count);
+            for (uint256 i_1 = 0; i_1 < matrix_1_count;) {
+                bytes memory matrix_2_bytes;
+                matrix_2_bytes = abi.encodePacked(obj.matrix[i_0][i_1]);
+                matrix_1_bytes = abi.encodePacked(matrix_1_bytes, matrix_2_bytes);
+                unchecked {
+                    ++i_1;
+                }
+            }
+            matrix_bytes = abi.encodePacked(matrix_bytes, matrix_1_bytes);
+            unchecked {
+                ++i_0;
+            }
+        }
+    }
+    return abi.encodePacked(packPrimitives(obj.inner), list_bytes, matrix_bytes);
+    /* solhint-enable var-name-mixedcase */
+}
+
+function unpackNested(bytes memory data) pure returns (uint256, Nested memory) {
+    /* solhint-disable no-inline-assembly */
+    /* solhint-disable var-name-mixedcase */
+    uint256 _initial_length;
+    assembly { _initial_length := mload(data) }
+    Nested memory result;
+
+    Primitives memory inner;
+    {
+        uint256 _len_before;
+        assembly { _len_before := mload(data) }
+        uint256 read;
+        (read, inner) = unpackPrimitives(data);
+        assembly {
+            data := add(data, read)
+            mstore(data, sub(_len_before, read))
+        }
+    }
+    result.inner = inner;
+    Primitives[] memory list;
+    {
+        uint256 length;
+        assembly { length := mload(add(data, 32)) }
+        assembly {
+            let _data_new_len := sub(mload(data), 32)
+            data := add(data, 32)
+            mstore(data, _data_new_len)
+        }
+        list = new Primitives[](length);
+        for (uint256 i = 0; i < length;) {
+            Primitives memory list_1;
+            {
+                uint256 _len_before;
+                assembly { _len_before := mload(data) }
+                uint256 read;
+                (read, list_1) = unpackPrimitives(data);
+                assembly {
+                    data := add(data, read)
+                    mstore(data, sub(_len_before, read))
+                }
+            }
+            list[i] = list_1;
+            unchecked {
+                ++i;
+            }
+        }
+    }
+    result.list = list;
+    uint256[][] memory matrix;
+    {
+        uint256 length;
+        assembly { length := mload(add(data, 32)) }
+        assembly {
+            let _data_new_len := sub(mload(data), 32)
+            data := add(data, 32)
+            mstore(data, _data_new_len)
+        }
+        matrix = new uint256[][](length);
+        for (uint256 i = 0; i < length;) {
+            uint256[] memory matrix_1;
+            {
+                uint256 length;
+                assembly { length := mload(add(data, 32)) }
+                assembly {
+                    let _data_new_len := sub(mload(data), 32)
+                    data := add(data, 32)
+                    mstore(data, _data_new_len)
+                }
+                matrix_1 = new uint256[](length);
+                for (uint256 i = 0; i < length;) {
+                    uint256 matrix_1_2;
+                    assembly {
+                        matrix_1_2 := shr(0, mload(add(data, 32)))
+                    }
+                    assembly {
+                        let _data_new_len := sub(mload(data), 32)
+                        data := add(data, 32)
+                        mstore(data, _data_new_len)
+                    }
+                    matrix_1[i] = matrix_1_2;
+                    unchecked {
+                        ++i;
+                    }
+                }
+            }
+            matrix[i] = matrix_1;
+            unchecked {
+                ++i;
+            }
+        }
+    }
+    result.matrix = matrix;
+    uint256 _final_length;
+    assembly { _final_length := mload(data) }
+    return (_initial_length - _final_length, result);
+    /* solhint-enable no-inline-assembly */
+    /* solhint-enable var-name-mixedcase */
+}
+
+function fuzzNested(uint256 seed) pure returns (Nested memory x, uint256 next) {
+    next = seed;
+    (x.inner, next) = fuzzPrimitives(next);
+    {
+        next = uint256(keccak256(abi.encode(next)));
+        Primitives[] memory items0 = new Primitives[](next % 41);
+        for (uint256 index0; index0 < items0.length;) {
+            (items0[index0], next) = fuzzPrimitives(next);
+            unchecked {
+                ++index0;
+            }
+        }
+        x.list = items0;
+    }
+    {
+        next = uint256(keccak256(abi.encode(next)));
+        uint256[][] memory items0 = new uint256[][](next % 41);
+        for (uint256 index0; index0 < items0.length;) {
+            {
+                next = uint256(keccak256(abi.encode(next)));
+                uint256[] memory items1 = new uint256[](next % 41);
+                for (uint256 index1; index1 < items1.length;) {
+                    next = uint256(keccak256(abi.encode(next)));
+                    items1[index1] = uint256(next);
+                    unchecked {
+                        ++index1;
+                    }
+                }
+                items0[index0] = items1;
+            }
+            unchecked {
+                ++index0;
+            }
+        }
+        x.matrix = items0;
+    }
+}
+
+struct Receipt {
+    uint256 id;
+}
+
+// A field of a type with no macros, built by a hand-written factory, and a field that never
+// reaches the wire.
+// #[pack()]
+// #[unpack()]
+struct WithCustom {
+    uint64 nonce;
+    // #[pack(method="packReceipts")]
+    // #[unpack(method="unpackReceipts")]
+    // #[fuzz(method="fuzzReceipts")]
+    Receipt[] receipts;
+    // #[pack(ignore)]
+    // #[unpack(default)]
+    bytes cache;
+}
+
+function packWithCustom(WithCustom memory obj) pure returns (bytes memory) {
+    return abi.encodePacked(abi.encodePacked(obj.nonce), packReceipts(obj.receipts));
+}
+
+function unpackWithCustom(bytes memory data) pure returns (uint256, WithCustom memory) {
+    /* solhint-disable no-inline-assembly */
+    /* solhint-disable var-name-mixedcase */
+    uint256 _initial_length;
+    assembly { _initial_length := mload(data) }
+    WithCustom memory result;
+
+    uint64 nonce;
+    assembly {
+        nonce := shr(192, mload(add(data, 32)))
+    }
+    assembly {
+        let _data_new_len := sub(mload(data), 8)
+        data := add(data, 8)
+        mstore(data, _data_new_len)
+    }
+    result.nonce = nonce;
+    Receipt[] memory receipts;
+    {
+        uint256 _len_before;
+        assembly { _len_before := mload(data) }
+        uint256 read;
+        (read, receipts) = unpackReceipts(data);
+        assembly {
+            data := add(data, read)
+            mstore(data, sub(_len_before, read))
+        }
+    }
+    result.receipts = receipts;
+    uint256 _final_length;
+    assembly { _final_length := mload(data) }
+    return (_initial_length - _final_length, result);
+    /* solhint-enable no-inline-assembly */
+    /* solhint-enable var-name-mixedcase */
+}
+
+function fuzzWithCustom(uint256 seed) pure returns (WithCustom memory x, uint256 next) {
+    next = seed;
+    next = uint256(keccak256(abi.encode(next)));
+    x.nonce = uint64(next);
+    (x.receipts, next) = fuzzReceipts(next);
+}
+
+// The same, without the factory for `receipts`: no factory can be derived for this struct.
+// #[pack()]
+// #[unpack()]
+struct Unbuildable {
+    uint64 nonce;
+    // #[pack(method="packReceipts")]
+    // #[unpack(method="unpackReceipts")]
+    Receipt[] receipts;
+}
+
+function packUnbuildable(Unbuildable memory obj) pure returns (bytes memory) {
+    return abi.encodePacked(abi.encodePacked(obj.nonce), packReceipts(obj.receipts));
+}
+
+function unpackUnbuildable(bytes memory data) pure returns (uint256, Unbuildable memory) {
+    /* solhint-disable no-inline-assembly */
+    /* solhint-disable var-name-mixedcase */
+    uint256 _initial_length;
+    assembly { _initial_length := mload(data) }
+    Unbuildable memory result;
+
+    uint64 nonce;
+    assembly {
+        nonce := shr(192, mload(add(data, 32)))
+    }
+    assembly {
+        let _data_new_len := sub(mload(data), 8)
+        data := add(data, 8)
+        mstore(data, _data_new_len)
+    }
+    result.nonce = nonce;
+    Receipt[] memory receipts;
+    {
+        uint256 _len_before;
+        assembly { _len_before := mload(data) }
+        uint256 read;
+        (read, receipts) = unpackReceipts(data);
+        assembly {
+            data := add(data, read)
+            mstore(data, sub(_len_before, read))
+        }
+    }
+    result.receipts = receipts;
+    uint256 _final_length;
+    assembly { _final_length := mload(data) }
+    return (_initial_length - _final_length, result);
+    /* solhint-enable no-inline-assembly */
+    /* solhint-enable var-name-mixedcase */
+}
+
+// A struct that builds on one that has no factory has none either.
+// #[pack()]
+// #[unpack()]
+struct BuiltOnUnbuildable {
+    Unbuildable inner;
+}
+
+function packBuiltOnUnbuildable(BuiltOnUnbuildable memory obj) pure returns (bytes memory) {
+    return abi.encodePacked(packUnbuildable(obj.inner));
+}
+
+function unpackBuiltOnUnbuildable(bytes memory data) pure returns (uint256, BuiltOnUnbuildable memory) {
+    /* solhint-disable no-inline-assembly */
+    /* solhint-disable var-name-mixedcase */
+    uint256 _initial_length;
+    assembly { _initial_length := mload(data) }
+    BuiltOnUnbuildable memory result;
+
+    Unbuildable memory inner;
+    {
+        uint256 _len_before;
+        assembly { _len_before := mload(data) }
+        uint256 read;
+        (read, inner) = unpackUnbuildable(data);
+        assembly {
+            data := add(data, read)
+            mstore(data, sub(_len_before, read))
+        }
+    }
+    result.inner = inner;
+    uint256 _final_length;
+    assembly { _final_length := mload(data) }
+    return (_initial_length - _final_length, result);
+    /* solhint-enable no-inline-assembly */
+    /* solhint-enable var-name-mixedcase */
+}
+
+library Wire {
+    // A factory placed in a library.
+    // #[pack()]
+    // #[unpack()]
+    struct Header {
+        uint64 height;
+        Mode mode;
+    }
+
+    function packHeader(Header memory obj) public pure returns (bytes memory) {
+        return abi.encodePacked(abi.encodePacked(obj.height), packMode(obj.mode));
+    }
+
+    function unpackHeader(bytes memory data) public pure returns (uint256, Header memory) {
+        /* solhint-disable no-inline-assembly */
+        /* solhint-disable var-name-mixedcase */
+        uint256 _initial_length;
+        assembly { _initial_length := mload(data) }
+        Header memory result;
+
+        uint64 height;
+        assembly {
+            height := shr(192, mload(add(data, 32)))
+        }
+        assembly {
+            let _data_new_len := sub(mload(data), 8)
+            data := add(data, 8)
+            mstore(data, _data_new_len)
+        }
+        result.height = height;
+        Mode mode;
+        {
+            uint256 _len_before;
+            assembly { _len_before := mload(data) }
+            uint256 read;
+            (read, mode) = unpackMode(data);
+            assembly {
+                data := add(data, read)
+                mstore(data, sub(_len_before, read))
+            }
+        }
+        result.mode = mode;
+        uint256 _final_length;
+        assembly { _final_length := mload(data) }
+        return (_initial_length - _final_length, result);
+        /* solhint-enable no-inline-assembly */
+        /* solhint-enable var-name-mixedcase */
+    }
+
+    function fuzzHeader(uint256 seed) internal pure returns (Header memory x, uint256 next) {
+        next = seed;
+        next = uint256(keccak256(abi.encode(next)));
+        x.height = uint64(next);
+        next = uint256(keccak256(abi.encode(next)));
+        x.mode = Mode(uint8(next % 3));
+    }
+}
+
+function packReceipts(Receipt[] memory receipts) pure returns (bytes memory) {
+    return abi.encodePacked(receipts.length);
+}
+
+function unpackReceipts(bytes memory data) pure returns (uint256, Receipt[] memory) {
+    return (data.length, new Receipt[](0));
+}
+
+function fuzzReceipts(uint256 seed) pure returns (Receipt[] memory receipts, uint256 next) {
+    next = seed;
+    receipts = new Receipt[](1);
+    receipts[0].id = next;
+}
