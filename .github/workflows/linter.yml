@@ -11,13 +11,15 @@ on:
     branches:
       - "**"
 
-# No job here writes to the repository; they only read the checkout and report results.
-permissions:
-  contents: read
+# Jobs get no token permissions by default; each job declares the ones it needs. No job here
+# writes to the repository; they only read the checkout and report results.
+permissions: {}
 
 jobs:
   golangci:
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
     steps:
     - name: Checkout repository and submodules
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,6 +40,8 @@ jobs:
 
   solhint:
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
     steps:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,6 +76,8 @@ jobs:
 
   format-solidity:
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
     timeout-minutes: 20
     steps:
       - name: Checkout repository
@@ -103,6 +109,8 @@ jobs:
   gomod_check:
     name: Check go.mod
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -121,6 +129,8 @@ jobs:
   check-expanded-macros:
     name: Check expanded macros are up to date
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
     timeout-minutes: 20
     steps:
       - name: Checkout repository
@@ -155,6 +165,8 @@ jobs:
   abi_binding:
     name: abi_binding
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repository

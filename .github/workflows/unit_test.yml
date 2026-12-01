@@ -12,15 +12,21 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# Jobs get no token permissions by default; each job declares the ones it needs.
+permissions: {}
+
 jobs:
   solidity-unit-tests:
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
     timeout-minutes: 40
     steps:
       - name: Checkout repository and submodules
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
+          persist-credentials: false
 
       # Foundry is pinned in scripts/install_foundry.sh, so the key changes with the pin.
       - name: Cache Foundry
@@ -55,12 +61,15 @@ jobs:
   unit_tests:
     name: Unit tests
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
+          persist-credentials: false
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
