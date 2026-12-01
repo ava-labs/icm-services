@@ -74,6 +74,36 @@ pub struct ItemRecord {
     pub fuzz: Vec<fuzz::FieldArgs>,
 }
 
+impl ItemRecord {
+    /// The `length` annotation on the field at `index`. The generated `pack` is the one that
+    /// enforces it, so its annotation wins and unpack's is the fallback.
+    pub fn field_length(&self, index: usize) -> Option<&LengthSpec> {
+        [&self.pack, &self.unpack]
+            .into_iter()
+            .flatten()
+            .find_map(|generated| generated.fields.get(index)?.length.as_ref())
+    }
+
+    /// Whether the field at `index` is skipped in every recorded direction: it is neither
+    /// written by `pack` nor read by `unpack`, so its value never reaches the wire.
+    pub fn skipped(&self, index: usize) -> bool {
+        [&self.pack, &self.unpack]
+            .into_iter()
+            .flatten()
+            .all(|generated| {
+                generated
+                    .fields
+                    .get(index)
+                    .is_some_and(|field| field.mode == FieldMode::Skipped)
+            })
+    }
+
+    /// The hand-written factory the field at `index` is annotated with, if any.
+    pub fn fuzz_method(&self, index: usize) -> Option<&str> {
+        self.fuzz.get(index)?.method.as_deref()
+    }
+}
+
 /// An annotated HIR item: where it is defined, which is all [`PackState`] needs to record it.
 pub trait HirItem {
     fn source(&self) -> SourceId;

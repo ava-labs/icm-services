@@ -10,6 +10,9 @@
 //! and returns the value and the advanced state, exactly like a generated factory:
 //! `function name(uint256 next) pure returns (T memory value, uint256 next)`.
 
+// Nothing calls the builder yet: the factories are still being written.
+#[allow(dead_code)]
+mod builder;
 mod hooks;
 
 use reforge::PreprocessingData;
