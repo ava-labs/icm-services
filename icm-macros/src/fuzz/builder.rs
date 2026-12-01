@@ -14,7 +14,9 @@ use solar::ast::ElementaryType;
 use solar::sema::Gcx;
 use solar::sema::hir::{ContractId, ItemId, Struct, StructId, Type, TypeKind};
 
-use crate::common::qualified_type_name;
+use crate::common::{
+    LengthSpec, LengthType, custom_type_name, elementary_type_name, qualified_type_name,
+};
 use crate::orchestrator::ItemRecord;
 
 /// The longest dynamic value generated when the annotation does not bound it any tighter.
@@ -43,8 +45,14 @@ fn collect_deps(ty: &Type<'_>, deps: &mut Vec<StructId>) -> bool {
     }
 }
 
+/// The first identifier of a possibly qualified name: the one that a local of the same name would
+/// shadow.
+fn root(name: &str) -> &str {
+    name.split('.').next().unwrap_or(name)
+}
+
 /// How a factory builds the value of one field.
-pub enum FieldFactory {
+enum FieldFactory {
     /// Not built: the field is skipped in every direction, so its value never reaches the wire.
     Skipped,
     /// Built by the hand-written function named in `#[fuzz(method = ...)]`.
@@ -54,147 +62,25 @@ pub enum FieldFactory {
 }
 
 /// A function a factory calls to build part of a value.
-pub enum Call {
+pub enum Call<'a> {
     /// The generated factory of a struct.
     Generated(StructId),
     /// A hand-written function, named in `#[fuzz(method = ...)]`.
-    Custom(String),
+    Custom(&'a str),
 }
 
-/// Decides how each field of `struct_def` is built, or describes the field that cannot be.
-///
-/// A field with a hand-written `pack` or `unpack` method still has to be built: its value has to
-/// be a real one for the test to mean anything. So when its type is one the factory cannot build,
-/// it needs a `#[fuzz(method = ...)]` instead of being left at its default.
-pub fn field_factories(
-    ctx: &Gcx,
-    struct_def: &Struct<'_>,
-    record: &ItemRecord,
-) -> Result<Vec<FieldFactory>, String> {
-    let mut factories = Vec::new();
-    for (index, &field_id) in struct_def.fields.iter().enumerate() {
-        if let Some(method) = record.fuzz_method(index) {
-            factories.push(FieldFactory::Custom(method.to_string()));
-        } else if record.skipped(index) {
-            factories.push(FieldFactory::Skipped);
-        } else {
-            let field = ctx.hir.variable(field_id);
-            let mut calls = Vec::new();
-            if !collect_deps(&field.ty, &mut calls) {
-                let name = field.name.as_ref().map_or("?", |name| name.as_str());
-                return Err(format!(
-                    "field `{name}` of `{}` has a type the factory cannot build; add \
-                     #[fuzz(method = ...)] to provide one",
-                    struct_def.name
-                ));
-            }
-            factories.push(FieldFactory::Generated(calls));
-        }
-    }
-    Ok(factories)
-}
-
-/// Every function a factory with these field factories calls.
-pub fn recursive_calls(factories: &[FieldFactory]) -> impl Iterator<Item = Call> + '_ {
-    factories.iter().flat_map(|factory| match factory {
-        FieldFactory::Skipped => Vec::new(),
-        FieldFactory::Custom(method) => vec![Call::Custom(method.clone())],
-        FieldFactory::Generated(structs) => structs.iter().map(|&id| Call::Generated(id)).collect(),
-    })
-}
-
-/// Generates the factory for `struct_def`, given how [`field_factories`] decided each of its
-/// fields is built.
-///
-/// `placed_in` is the contract the factory is emitted into. The factory is `internal` there, and
-/// has no visibility at file level, where the keyword is not allowed.
-pub fn fuzz_struct(
-    ctx: &Gcx,
-    struct_def: &Struct<'_>,
-    factories: &[FieldFactory],
-    placed_in: Option<ContractId>,
-) -> String {
-    let type_name = qualified_type_name(
-        ctx,
-        struct_def.name.as_str(),
-        struct_def.contract,
-        placed_in,
-    );
-    let fn_name = fuzz_fn_name(struct_def.name.as_str());
-    let vis = if placed_in.is_some() { "internal " } else { "" };
-
-    let mut used = referenced_names(ctx, struct_def, factories, placed_in);
-    used.insert(root(&type_name).to_string());
-    let names = Names::avoiding(&used);
-    let body = Emitter {
-        ctx,
-        placed_in,
-        names: &names,
-    }
-    .fields(struct_def, factories);
-
-    let Names { value, seed, next } = &names;
-    format!(
-        "function {fn_name}(uint256 {seed}) {vis}pure returns ({type_name} memory {value}, \
-         uint256 {next}) {{\n    {next} = {seed};{body}\n}}"
-    )
-}
-
-/// The first identifier of a possibly qualified name: the one that a local of the same name would
-/// shadow.
-fn root(name: &str) -> &str {
-    name.split('.').next().unwrap_or(name)
-}
-
-/// The identifiers the code of a factory for `struct_def` refers to: the functions it calls and
-/// the types it names. The factory's own names must not be any of them, or they would shadow it.
-fn referenced_names(
-    ctx: &Gcx,
-    struct_def: &Struct<'_>,
-    factories: &[FieldFactory],
-    placed_in: Option<ContractId>,
-) -> HashSet<String> {
-    let mut names = HashSet::new();
-    for (&field_id, factory) in struct_def.fields.iter().zip(factories) {
-        match factory {
-            FieldFactory::Skipped => {}
-            FieldFactory::Custom(method) => {
-                names.insert(root(method).to_string());
-            }
-            FieldFactory::Generated(_) => {
-                referenced_type_names(ctx, &ctx.hir.variable(field_id).ty, placed_in, &mut names);
-            }
-        }
-    }
-    names
-}
-
-fn referenced_type_names(
-    ctx: &Gcx,
-    ty: &Type<'_>,
-    placed_in: Option<ContractId>,
-    names: &mut HashSet<String>,
-) {
-    match ty.kind {
-        TypeKind::Array(arr) => referenced_type_names(ctx, &arr.element, placed_in, names),
-        TypeKind::Custom(ItemId::Struct(id)) => {
-            let struct_def = ctx.hir.strukt(id);
-            names.insert(fuzz_fn_name(struct_def.name.as_str()));
-            let name = qualified_type_name(
-                ctx,
-                struct_def.name.as_str(),
-                struct_def.contract,
-                placed_in,
-            );
-            names.insert(root(&name).to_string());
-        }
-        TypeKind::Custom(ItemId::Enum(id)) => {
-            let enum_def = ctx.hir.enumm(id);
-            let name =
-                qualified_type_name(ctx, enum_def.name.as_str(), enum_def.contract, placed_in);
-            names.insert(root(&name).to_string());
-        }
-        _ => {}
+impl FieldFactory {
+    /// The functions this field's value is built by.
+    fn calls(&self) -> impl Iterator<Item = Call<'_>> {
+        let (custom, generated): (Option<&str>, &[StructId]) = match self {
+            Self::Skipped => (None, &[]),
+            Self::Custom(method) => (Some(method), &[]),
+            Self::Generated(structs) => (None, structs),
+        };
+        custom
+            .map(Call::Custom)
+            .into_iter()
+            .chain(generated.iter().map(|&id| Call::Generated(id)))
     }
 }
 
@@ -206,23 +92,40 @@ struct Names {
     seed: String,
     /// The current state of the stream.
     next: String,
+    /// The identifiers the factory's names must avoid.
+    used: HashSet<String>,
 }
 
 impl Names {
     /// Names that are none of the identifiers in `used`.
-    fn avoiding(used: &HashSet<String>) -> Self {
-        let fresh = |base: &str| {
-            let mut name = base.to_string();
-            while used.contains(&name) {
-                name.push('_');
-            }
-            name
+    fn avoiding(used: HashSet<String>) -> Self {
+        let names = Self {
+            value: String::new(),
+            seed: String::new(),
+            next: String::new(),
+            used,
         };
         Self {
-            value: fresh("x"),
-            seed: fresh("seed"),
-            next: fresh("next"),
+            value: names.fresh("x"),
+            seed: names.fresh("seed"),
+            next: names.fresh("next"),
+            ..names
         }
+    }
+
+    /// `base`, with underscores appended until it is none of the identifiers to avoid.
+    fn fresh(&self, base: &str) -> String {
+        let mut name = base.to_string();
+        while self.used.contains(&name) {
+            name.push('_');
+        }
+        name
+    }
+
+    /// A local called `base` for the value at nesting level `depth`. The level keeps the locals of
+    /// an array and of its elements apart.
+    fn local(&self, base: &str, depth: usize) -> String {
+        self.fresh(&format!("{base}{depth}"))
     }
 
     /// Advances the stream to the next pseudo-random word.
@@ -232,18 +135,158 @@ impl Names {
     }
 }
 
-struct Emitter<'a, 'hir> {
+/// Builds the factory for one struct.
+pub struct Emitter<'a, 'hir> {
     ctx: &'a Gcx<'hir>,
+    struct_def: &'a Struct<'hir>,
+    record: &'a ItemRecord,
     placed_in: Option<ContractId>,
-    names: &'a Names,
+    factories: Vec<FieldFactory>,
+    names: Names,
 }
 
-impl Emitter<'_, '_> {
+impl<'a, 'hir> Emitter<'a, 'hir> {
+    /// Prepares the factory for `struct_def`, or describes the field that cannot be built.
+    ///
+    /// `placed_in` is the contract the factory is emitted into. The factory is `internal` there,
+    /// and has no visibility at file level, where the keyword is not allowed.
+    pub fn new(
+        ctx: &'a Gcx<'hir>,
+        struct_def: &'a Struct<'hir>,
+        record: &'a ItemRecord,
+        placed_in: Option<ContractId>,
+    ) -> Result<Self, String> {
+        let factories = Self::build_factories(ctx, struct_def, record)?;
+
+        // The factory's own names must not shadow an identifier its code refers to.
+        let type_name = qualified_type_name(
+            ctx,
+            struct_def.name.as_str(),
+            struct_def.contract,
+            placed_in,
+        );
+        let mut used = HashSet::from([root(&type_name).to_string()]);
+        for (&field_id, factory) in struct_def.fields.iter().zip(&factories) {
+            match factory {
+                FieldFactory::Skipped => {}
+                FieldFactory::Custom(method) => {
+                    used.insert(root(method).to_string());
+                }
+                FieldFactory::Generated(_) => {
+                    let ty = &ctx.hir.variable(field_id).ty;
+                    Self::referenced_names(ctx, ty, placed_in, &mut used);
+                }
+            }
+        }
+
+        Ok(Self {
+            ctx,
+            struct_def,
+            record,
+            placed_in,
+            factories,
+            names: Names::avoiding(used),
+        })
+    }
+
+    /// Every function the factory calls.
+    pub fn recursive_calls(&self) -> impl Iterator<Item = Call<'_>> {
+        self.factories.iter().flat_map(FieldFactory::calls)
+    }
+
+    /// The whole factory function.
+    pub fn function(&self) -> String {
+        let fn_name = fuzz_fn_name(self.struct_def.name.as_str());
+        let type_name = qualified_type_name(
+            self.ctx,
+            self.struct_def.name.as_str(),
+            self.struct_def.contract,
+            self.placed_in,
+        );
+        let vis = if self.placed_in.is_some() {
+            "internal "
+        } else {
+            ""
+        };
+        let Names {
+            value, seed, next, ..
+        } = &self.names;
+        let body = self.fields();
+        format!(
+            "function {fn_name}(uint256 {seed}) {vis}pure returns ({type_name} memory {value}, \
+             uint256 {next}) {{\n    {next} = {seed};{body}\n}}"
+        )
+    }
+
+    /// Decides how each field of `struct_def` is built, or describes the field that cannot be.
+    ///
+    /// A field with a hand-written `pack` or `unpack` method still has to be built: its value has
+    /// to be a real one for the test to mean anything. So when its type is one the factory cannot
+    /// build, it needs a `#[fuzz(method = ...)]` instead of being left at its default.
+    fn build_factories(
+        ctx: &Gcx,
+        struct_def: &Struct<'_>,
+        record: &ItemRecord,
+    ) -> Result<Vec<FieldFactory>, String> {
+        let mut factories = Vec::new();
+        for (index, &field_id) in struct_def.fields.iter().enumerate() {
+            if let Some(method) = record.fuzz_method(index) {
+                factories.push(FieldFactory::Custom(method.to_string()));
+            } else if record.skipped(index) {
+                factories.push(FieldFactory::Skipped);
+            } else {
+                let field = ctx.hir.variable(field_id);
+                let mut calls = Vec::new();
+                if !collect_deps(&field.ty, &mut calls) {
+                    let name = field.name.as_ref().map_or("?", |name| name.as_str());
+                    return Err(format!(
+                        "field `{name}` of `{}` has a type the factory cannot build; add \
+                         #[fuzz(method = ...)] to provide one",
+                        struct_def.name
+                    ));
+                }
+                factories.push(FieldFactory::Generated(calls));
+            }
+        }
+        Ok(factories)
+    }
+
+    /// Adds to `names` the functions and types that code building a value of type `ty` refers to.
+    fn referenced_names(
+        ctx: &Gcx,
+        ty: &Type<'_>,
+        placed_in: Option<ContractId>,
+        names: &mut HashSet<String>,
+    ) {
+        match ty.kind {
+            TypeKind::Array(arr) => Self::referenced_names(ctx, &arr.element, placed_in, names),
+            TypeKind::Custom(id @ (ItemId::Struct(_) | ItemId::Enum(_))) => {
+                names.insert(root(&Self::custom_name(ctx, id, placed_in)).to_string());
+                if let ItemId::Struct(id) = id {
+                    names.insert(fuzz_fn_name(ctx.hir.strukt(id).name.as_str()));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The name of the struct or enum `id`, qualified where it is declared in a different
+    /// contract from the one the factory is emitted into.
+    fn custom_name(ctx: &Gcx, id: ItemId, placed_in: Option<ContractId>) -> String {
+        let contract = match id {
+            ItemId::Struct(id) => ctx.hir.strukt(id).contract,
+            ItemId::Enum(id) => ctx.hir.enumm(id).contract,
+            _ => None,
+        };
+        qualified_type_name(ctx, &custom_type_name(ctx, id), contract, placed_in)
+    }
+
     /// The statements that build every field of the struct.
-    fn fields(&self, struct_def: &Struct<'_>, factories: &[FieldFactory]) -> String {
-        let Names { value, next, .. } = self.names;
+    fn fields(&self) -> String {
+        let Names { value, next, .. } = &self.names;
         let mut body = String::new();
-        for (&field_id, factory) in struct_def.fields.iter().zip(factories) {
+        let fields = self.struct_def.fields.iter().zip(&self.factories);
+        for (index, (&field_id, factory)) in fields.enumerate() {
             let field = self.ctx.hir.variable(field_id);
             let name = field.name.as_ref().expect("struct fields are named");
             let target = format!("{value}.{name}");
@@ -252,35 +295,63 @@ impl Emitter<'_, '_> {
                 FieldFactory::Custom(method) => {
                     body.push_str(&format!("\n    ({target}, {next}) = {method}({next});"));
                 }
-                FieldFactory::Generated(_) => self.value(&field.ty, &target, &mut body),
+                FieldFactory::Generated(_) => {
+                    let length = self.record.field_length(index);
+                    self.value(&field.ty, &target, length, 0, &mut body);
+                }
             }
         }
         body
     }
 
-    /// Appends the statements that assign a generated value of type `ty` to `target`.
-    fn value(&self, ty: &Type<'_>, target: &str, out: &mut String) {
+    /// Appends the statements that assign a generated value of type `ty` to `target`. `length`
+    /// applies to the outermost dynamic level only, as it does for `pack`; inner levels use the
+    /// default. `depth` keeps the locals of nested levels apart.
+    fn value(
+        &self,
+        ty: &Type<'_>,
+        target: &str,
+        length: Option<&LengthSpec>,
+        depth: usize,
+        out: &mut String,
+    ) {
         let next = &self.names.next;
         match ty.kind {
+            TypeKind::Elementary(e @ (ElementaryType::Bytes | ElementaryType::String)) => {
+                self.bytes(e == ElementaryType::String, target, length, depth, out);
+            }
             TypeKind::Elementary(e) => self.elementary(e, target, out),
             TypeKind::Custom(ItemId::Struct(id)) => {
                 let name = fuzz_fn_name(self.ctx.hir.strukt(id).name.as_str());
                 out.push_str(&format!("\n    ({target}, {next}) = {name}({next});"));
             }
-            TypeKind::Custom(ItemId::Enum(id)) => {
-                let enum_def = self.ctx.hir.enumm(id);
-                let name = qualified_type_name(
-                    self.ctx,
-                    enum_def.name.as_str(),
-                    enum_def.contract,
-                    self.placed_in,
-                );
-                let (step, variants) = (self.names.step(), enum_def.variants.len());
+            TypeKind::Custom(id @ ItemId::Enum(enum_id)) => {
+                let name = Self::custom_name(self.ctx, id, self.placed_in);
+                let variants = self.ctx.hir.enumm(enum_id).variants.len();
+                let step = self.names.step();
                 out.push_str(&format!(
                     "\n    {step}\n    {target} = {name}(uint8({next} % {variants}));"
                 ));
             }
-            TypeKind::Array(_) => todo!("arrays are generated in the next step"),
+            TypeKind::Array(arr) => {
+                let element = self.type_name(&arr.element);
+                let items = self.names.local("items", depth);
+                let index = self.names.local("index", depth);
+                self.open_block(length, out);
+                out.push_str(&format!(
+                    "\n        {element}[] memory {items} = new {element}[]({});\
+                     \n        for (uint256 {index}; {index} < {items}.length;) {{",
+                    self.length(length)
+                ));
+                let element_target = format!("{items}[{index}]");
+                self.value(&arr.element, &element_target, None, depth + 1, out);
+                out.push_str(&format!(
+                    "\n            unchecked {{ ++{index}; }}\
+                     \n        }}\
+                     \n        {target} = {items};\
+                     \n    }}"
+                ));
+            }
             _ => unreachable!("the caller checked that the type is supported"),
         }
     }
@@ -295,15 +366,76 @@ impl Emitter<'_, '_> {
             ElementaryType::Address(true) => format!("payable(address(uint160({next})))"),
             ElementaryType::FixedBytes(s) => format!("bytes{}(bytes32({next}))", s.bytes()),
             ElementaryType::Bytes | ElementaryType::String => {
-                todo!("dynamic values are generated in the next step")
+                unreachable!("dynamic values are generated by `bytes`")
             }
             ElementaryType::Fixed(..) | ElementaryType::UFixed(..) => {
                 unreachable!("the caller checked that the type is supported")
             }
         };
+        let step = self.names.step();
+        out.push_str(&format!("\n    {step}\n    {target} = {expr};"));
+    }
+
+    /// Appends the statements that assign a generated `bytes` or `string` to `target`.
+    fn bytes(
+        &self,
+        is_string: bool,
+        target: &str,
+        length: Option<&LengthSpec>,
+        depth: usize,
+        out: &mut String,
+    ) {
+        let data = self.names.local("data", depth);
+        let index = self.names.local("index", depth);
+        let (step, next) = (self.names.step(), &self.names.next);
+        let result = if is_string {
+            format!("string({data})")
+        } else {
+            data.clone()
+        };
+        self.open_block(length, out);
         out.push_str(&format!(
-            "\n    {}\n    {target} = {expr};",
-            self.names.step()
+            "\n        bytes memory {data} = new bytes({});\
+             \n        for (uint256 {index}; {index} < {data}.length;) {{\
+             \n            {step}\
+             \n            {data}[{index}] = bytes1(uint8({next}));\
+             \n            unchecked {{ ++{index}; }}\
+             \n        }}\
+             \n        {target} = {result};\
+             \n    }}",
+            self.length(length)
         ));
+    }
+
+    /// Opens the block around a dynamic value, stepping the stream first if its length is drawn
+    /// from it.
+    fn open_block(&self, length: Option<&LengthSpec>, out: &mut String) {
+        out.push_str("\n    {");
+        if !matches!(length, Some(LengthSpec::Constant(_))) {
+            out.push_str(&format!("\n        {}", self.names.step()));
+        }
+    }
+
+    /// The expression for the length of a dynamic value. A constant length is exact; a prefix
+    /// bounds the length by what the prefix can hold, up to a cap that keeps values small.
+    fn length(&self, length: Option<&LengthSpec>) -> String {
+        let next = &self.names.next;
+        match length {
+            Some(LengthSpec::Constant(expr)) => format!("({expr})"),
+            Some(LengthSpec::Type(LengthType::Uint(1))) => format!("{next} % 256"),
+            Some(LengthSpec::Type(LengthType::Int(1))) => format!("{next} % 128"),
+            _ => format!("{next} % {}", MAX_LEN + 1),
+        }
+    }
+
+    /// The Solidity name of `ty`, qualified where it is declared in a different contract from the
+    /// one the factory is emitted into.
+    fn type_name(&self, ty: &Type<'_>) -> String {
+        match ty.kind {
+            TypeKind::Elementary(e) => elementary_type_name(e),
+            TypeKind::Array(arr) => format!("{}[]", self.type_name(&arr.element)),
+            TypeKind::Custom(id) => Self::custom_name(self.ctx, id, self.placed_in),
+            _ => unreachable!("the caller checked that the type is supported"),
+        }
     }
 }
