@@ -23,7 +23,6 @@ import (
 	"github.com/ava-labs/icm-services/signature-aggregator/aggregator"
 	"github.com/ava-labs/icm-services/vms/evm"
 	"github.com/ava-labs/libevm/accounts/abi/bind"
-	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/ethclient"
 	"go.uber.org/zap"
@@ -77,7 +76,6 @@ type MerkleSetUpdater struct {
 	signatureAggregator *aggregator.SignatureAggregator
 	ethClient           *ethclient.Client
 	contract            registry
-	contractAddress     common.Address
 	txOpts              *bind.TransactOpts
 	// txTracker follows the update transactions the updater broadcasts. A wait for
 	// one to be mined is bounded, since the updater has a single goroutine and a
@@ -113,7 +111,6 @@ func NewMerkleSetUpdater(
 	signatureAggregator *aggregator.SignatureAggregator,
 	ethClient *ethclient.Client,
 	contract *merklevalidatorsetregistry.MerkleValidatorSetRegistry,
-	contractAddress common.Address,
 	txOpts *bind.TransactOpts,
 	networkID uint32,
 	blockchainID ids.ID,
@@ -130,7 +127,6 @@ func NewMerkleSetUpdater(
 		signatureAggregator: signatureAggregator,
 		ethClient:           ethClient,
 		contract:            contract,
-		contractAddress:     contractAddress,
 		txOpts:              txOpts,
 		txTracker:           evm.NewTxTracker(logger, ethClient, txOpts.From, txOpts.Signer, txInclusionTimeout),
 		networkID:           networkID,
