@@ -3,7 +3,7 @@
 
 // Package zk implements the message handler for Teleporter messages
 // originating on Ethereum and verified on an Avalanche destination via the
-// ZKAdapter (an IAdapter implementation), using Boundless zero-knowledge proofs
+// ZKAdapter (an IAdapter implementation), using SP1 Helios zero-knowledge proofs
 // of Ethereum consensus.
 
 // THIS IS AN EXAMPLE OF UNAUDITED CODE. DO NOT USE THIS IN PRODUCTION.
@@ -31,6 +31,7 @@ import (
 	"github.com/ava-labs/icm-services/vms"
 	"github.com/ava-labs/libevm/accounts/abi/bind"
 	"github.com/ava-labs/libevm/common"
+	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/ethclient"
 	"go.uber.org/zap"
 )
@@ -48,6 +49,14 @@ const (
 	// covers the message's slot yet. New anchors land at the consensus proof cadence, so the
 	// handler waits for the next transition instead of failing the attempt.
 	anchorPollInterval = 30 * time.Second
+
+	// sourceLookupTimeout bounds how long the handler retries the source receipt and header
+	// fetches. The relayer retries a failed attempt immediately and exits after a few, so a
+	// brief source RPC outage is waited out here instead of ending the relayer.
+	sourceLookupTimeout = time.Minute
+
+	// sourceLookupRetryInterval is how long the handler waits between source fetch attempts.
+	sourceLookupRetryInterval = time.Second
 )
 
 // Reasons shouldDeliverMessage gives for skipping a message. Each is reported as the
@@ -123,8 +132,9 @@ func (f *factory) GetMessageRoutingInfo(
 // network calls: the relayer skips messages whose handler cannot be built and still checkpoints
 // their block, so a transient RPC failure here would drop the message. The source chain lookups
 // happen in ProcessMessage instead. The signature aggregator,
-// signing subnet, and quorum numerator are unused as the attestation is a Boundless
-// consensus proof verified on-chain. Issue: https://github.com/ava-labs/icm-services/issues/1462
+// signing subnet, and quorum numerator are unused as the attestation is a Merkle proof
+// against a beacon block root the adapter confirmed from an SP1 Helios consensus proof.
+// Issue: https://github.com/ava-labs/icm-services/issues/1462
 func (f *factory) NewMessageHandler(
 	logger logging.Logger,
 	message *messages.SourceMessage,
@@ -163,20 +173,34 @@ func (f *factory) NewMessageHandler(
 // the source block number, log index, receipts root, and beacon slot on the handler. It runs on
 // every attempt, so a retry after a reorg sees the transaction's current block.
 func (m *messageHandler) locateSource(ctx context.Context) error {
+	lookupCtx, cancel := context.WithTimeout(ctx, sourceLookupTimeout)
+	defer cancel()
+
 	// From the source message transaction id, derive the transaction receipt and
 	// match the TeleporterV2MessageSent event log by emitter, topic, and payload.
-	receipt, err := m.sourceClient.TransactionReceipt(ctx, m.sourceMessage.SourceTxID)
+	var receipt *types.Receipt
+	err := m.retrySourceFetch(lookupCtx, "receipt", func() error {
+		var err error
+		receipt, err = m.sourceClient.TransactionReceipt(lookupCtx, m.sourceMessage.SourceTxID)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("failed to fetch source receipt %s: %w", m.sourceMessage.SourceTxID.Hex(), err)
 	}
 
+	// A receipt without the log will not gain it on a retry, so this is not retried.
 	logIndex, err := findMessageLog(receipt, m.sourceMessage.ProtocolAddress, m.sourceMessage.Payload)
 	if err != nil {
 		return err
 	}
 
 	blockNumber := receipt.BlockNumber.Uint64()
-	header, err := m.sourceClient.HeaderByNumber(ctx, receipt.BlockNumber)
+	var header *types.Header
+	err = m.retrySourceFetch(lookupCtx, "header", func() error {
+		var err error
+		header, err = m.sourceClient.HeaderByNumber(lookupCtx, receipt.BlockNumber)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("failed to fetch source header %d: %w", blockNumber, err)
 	}
@@ -192,6 +216,28 @@ func (m *messageHandler) locateSource(ctx context.Context) error {
 		zap.Uint64("slot", slot),
 	)
 	return nil
+}
+
+// retrySourceFetch calls fetch until it succeeds, waiting sourceLookupRetryInterval between
+// attempts, and returns its last error once ctx ends. A source RPC that is briefly unavailable,
+// or a node that has not yet indexed the transaction, is waited out rather than failing the
+// delivery attempt.
+func (m *messageHandler) retrySourceFetch(ctx context.Context, what string, fetch func() error) error {
+	for {
+		err := fetch()
+		if err == nil {
+			return nil
+		}
+		m.logger.Warn("Failed to fetch source "+what+", retrying",
+			zap.Duration("retryInterval", sourceLookupRetryInterval),
+			zap.Error(err),
+		)
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w: %w", err, ctx.Err())
+		case <-time.After(sourceLookupRetryInterval):
+		}
+	}
 }
 
 // ProcessMessage delivers the message to the destination via the TeleporterV2 messenger,
@@ -358,6 +404,12 @@ func (m *messageHandler) sendMessage(
 		return common.Hash{}, fmt.Errorf("failed to pack receiveCrossChainMessage: %w", err)
 	}
 
+	// The proof is part of the calldata, so an oversized delivery would be refused by the
+	// destination node on every attempt. Abandon it before estimating gas or signing.
+	if err := messages.CheckDeliverySize(callData); err != nil {
+		return common.Hash{}, err
+	}
+
 	teleporterAddress := m.messageConfig.teleporterAddress()
 	sender := messages.SelectSenderAddress(
 		m.destinationClient.SenderAddresses(), m.teleporterMessage.AllowedRelayerAddresses,
@@ -380,7 +432,7 @@ func (m *messageHandler) sendMessage(
 		callData,
 	)
 	if err != nil {
-		return common.Hash{}, fmt.Errorf("failed to send transaction: %w", err)
+		return common.Hash{}, fmt.Errorf("failed to send transaction: %w", messages.WrapSendError(err))
 	}
 
 	if err := messages.CheckReceiptStatus(receipt, gasLimit); err != nil {
