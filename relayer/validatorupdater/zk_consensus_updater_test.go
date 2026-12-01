@@ -6,13 +6,22 @@
 package validatorupdater
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"math/big"
 	"testing"
 
 	"github.com/ava-labs/avalanchego/utils/logging"
 	zkadapter "github.com/ava-labs/icm-services/abi-bindings/go/verifiers/ethereum/ZKAdapter"
+	mock_evm "github.com/ava-labs/icm-services/vms/evm/mocks"
+	ethereum "github.com/ava-labs/libevm"
+	"github.com/ava-labs/libevm/accounts/abi/bind"
 	"github.com/ava-labs/libevm/common"
+	"github.com/ava-labs/libevm/core/types"
+	"github.com/ava-labs/libevm/crypto"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 )
 
 // slotsPerEpoch matches ZKStateManager's SLOT_PER_EPOCH.
@@ -133,4 +142,149 @@ func TestNextProof(t *testing.T) {
 		proof, _ = u.nextProof(proofs)
 		require.Same(t, first, proof)
 	})
+}
+
+// mockProofSource serves a fixed list of proofs and records the slot it was last queried after.
+type mockProofSource struct {
+	proofs    []*ConsensusProof
+	afterSlot *uint64
+}
+
+func (s *mockProofSource) ConsensusProofsAfterSlot(
+	_ context.Context,
+	afterSlot uint64,
+	_ int,
+) ([]*ConsensusProof, error) {
+	s.afterSlot = &afterSlot
+	return s.proofs, nil
+}
+
+const testLastAppliedSlot = uint64(100)
+
+var testZKAdapterAddress = common.HexToAddress("0x00000000000000000000000000000000000000bb")
+
+// newTestConsensusUpdater returns an updater that assumes the contract is at
+// testLastAppliedSlot and whose transactions are followed by [tracker]. It has
+// no proof source or contract, so a test in which the updater reaches for one
+// of them panics: the paths that must not apply a proof are held to that by
+// construction.
+func newTestConsensusUpdater(tracker *fakeTxTracker) *ConsensusUpdater {
+	return &ConsensusUpdater{
+		logger:          logging.NoLog{},
+		txTracker:       tracker,
+		maxGasPriceWei:  new(big.Int),
+		lastAppliedSlot: testLastAppliedSlot,
+	}
+}
+
+// newZKAdapterBackend returns a chain client on which the ZKAdapter's consensus
+// position reads as [slot] and [state], which is what the updater syncs to
+// before it applies a proof.
+func newZKAdapterBackend(t *testing.T, slot uint64, state zkadapter.ConsensusState) *mock_evm.MockClient {
+	t.Helper()
+	adapterABI, err := zkadapter.ZKAdapterMetaData.GetAbi()
+	require.NoError(t, err)
+
+	backend := mock_evm.NewMockClient(gomock.NewController(t))
+	backend.EXPECT().
+		CallContract(gomock.Any(), gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, call ethereum.CallMsg, _ *big.Int) ([]byte, error) {
+			method, err := adapterABI.MethodById(call.Data)
+			if err != nil {
+				return nil, err
+			}
+			switch method.Name {
+			case "lastConfirmedSlot":
+				return method.Outputs.Pack(slot)
+			case "getCurrentState":
+				return method.Outputs.Pack(state)
+			default:
+				return nil, fmt.Errorf("unexpected call to %s", method.Name)
+			}
+		}).
+		AnyTimes()
+	return backend
+}
+
+// While a transition's transaction is unconfirmed, the poll does nothing but
+// follow it up: it applies no further proof and leaves its position alone.
+// Replacing the transaction is subject to the updater's gas price gate.
+func TestConsensusUpdaterFollowsUpUnconfirmedTx(t *testing.T) {
+	tracker := &fakeTxTracker{unconfirmed: newUnconfirmedTx()}
+	u := newTestConsensusUpdater(tracker)
+
+	require.NoError(t, u.checkAndUpdate(context.Background()))
+	require.NotNil(t, tracker.Unconfirmed())
+	require.Equal(t, testLastAppliedSlot, u.lastAppliedSlot)
+	// No max gas price is configured, so the gate lets a replacement through.
+	require.True(t, tracker.gateAsked)
+	require.True(t, tracker.gateAllowed)
+
+	tracker.resolveErr = errors.New("rpc down")
+	require.ErrorIs(t, u.checkAndUpdate(context.Background()), tracker.resolveErr)
+	require.Equal(t, testLastAppliedSlot, u.lastAppliedSlot)
+}
+
+// Once the transaction is settled, the updater cannot know whether the
+// transition was applied, so it re-reads the contract's position and asks the
+// proof source for the proofs after that, not after the position it had assumed.
+func TestConsensusUpdaterResyncsAfterSettledTx(t *testing.T) {
+	tracker := &fakeTxTracker{unconfirmed: newUnconfirmedTx(), settled: true}
+	u := newTestConsensusUpdater(tracker)
+
+	// The contract has confirmed no beacon block: its storage holds slot 0 and the
+	// zero state.
+	backend := newZKAdapterBackend(t, 0, zkadapter.ConsensusState{})
+	contract, err := zkadapter.NewZKAdapter(testZKAdapterAddress, backend)
+	require.NoError(t, err)
+	u.contract = contract
+	source := &mockProofSource{}
+	u.proofSource = source
+
+	require.NoError(t, u.checkAndUpdate(context.Background()))
+	require.Nil(t, tracker.Unconfirmed())
+	require.Zero(t, u.lastAppliedSlot)
+	require.NotNil(t, source.afterSlot)
+	require.Zero(t, *source.afterSlot)
+}
+
+// A transition whose transaction is not mined in time has not failed. The
+// updater keeps its position and does not mark the proof as failed, and the
+// proofs after it, which build on it, are not sent behind it.
+func TestConsensusUpdaterStopsAtUnconfirmedTransition(t *testing.T) {
+	tracker := &fakeTxTracker{notMined: true}
+	u := newTestConsensusUpdater(tracker)
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	u.txOpts, err = bind.NewKeyedTransactorWithChainID(key, big.NewInt(1337))
+	require.NoError(t, err)
+
+	// The contract is where the updater assumes it is, and the proof source has two
+	// proofs that extend its state, the second building on the first.
+	startState, firstPost := testState(3), testState(4)
+	first := testProof(t, startState, firstPost)
+	second := testProof(t, firstPost, testState(5))
+
+	backend := newZKAdapterBackend(t, testLastAppliedSlot, startState)
+	// What the binding asks of the node to price, size and number the transaction.
+	backend.EXPECT().
+		HeaderByNumber(gomock.Any(), gomock.Any()).
+		Return(&types.Header{BaseFee: big.NewInt(1)}, nil).
+		AnyTimes()
+	backend.EXPECT().SuggestGasTipCap(gomock.Any()).Return(big.NewInt(1), nil).AnyTimes()
+	backend.EXPECT().PendingCodeAt(gomock.Any(), gomock.Any()).Return([]byte{0x01}, nil).AnyTimes()
+	backend.EXPECT().EstimateGas(gomock.Any(), gomock.Any()).Return(uint64(100_000), nil).AnyTimes()
+	backend.EXPECT().PendingNonceAt(gomock.Any(), gomock.Any()).Return(uint64(7), nil).AnyTimes()
+	// Only the first transition is broadcast.
+	backend.EXPECT().SendTransaction(gomock.Any(), gomock.Any()).Return(nil).Times(1)
+	contract, err := zkadapter.NewZKAdapter(testZKAdapterAddress, backend)
+	require.NoError(t, err)
+	u.contract = contract
+	u.proofSource = &mockProofSource{proofs: []*ConsensusProof{first, second}}
+
+	require.NoError(t, u.checkAndUpdate(context.Background()))
+	require.NotNil(t, tracker.Unconfirmed())
+	require.Equal(t, testLastAppliedSlot, u.lastAppliedSlot)
+	require.Equal(t, startState, u.currentState)
+	require.Empty(t, u.failedProofs)
 }
