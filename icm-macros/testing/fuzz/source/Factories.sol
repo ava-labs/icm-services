@@ -41,6 +41,16 @@ struct Sizes {
     bytes hash;
 }
 
+// A length on a field that a method handles constrains the bytes of the method, not the value of
+// the field, so the factory ignores it.
+// #[pack()]
+// #[unpack()]
+struct MethodLength {
+    // #[pack(method="packPadded")]
+    // #[unpack(length=4, method="unpackPadded")]
+    bytes padded;
+}
+
 // Nested structs, arrays of structs and arrays of arrays.
 // #[pack()]
 // #[unpack()]
@@ -94,6 +104,14 @@ library Wire {
         uint64 height;
         Mode mode;
     }
+}
+
+function packPadded(bytes memory padded) pure returns (bytes memory) {
+    return abi.encodePacked(padded.length, padded);
+}
+
+function unpackPadded(bytes memory data) pure returns (bytes memory) {
+    return data;
 }
 
 function packReceipts(Receipt[] memory receipts) pure returns (bytes memory) {

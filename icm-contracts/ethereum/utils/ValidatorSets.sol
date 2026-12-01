@@ -20,6 +20,7 @@ struct Validator {
     //    length=BLST.BLS_UNCOMPRESSED_PUBLIC_KEY_INPUT_LENGTH,
     //    method="BLST.padUncompressedBLSPublicKey",
     //  )]
+    // #[fuzz(method="fuzzBlsPublicKey")]
     bytes blsPublicKey;
     uint64 weight;
 }
@@ -327,5 +328,30 @@ library ValidatorSets {
         return a < b
             ? keccak256(abi.encodePacked(uint256(0), a, b))
             : keccak256(abi.encodePacked(uint256(0), b, a));
+    }
+
+    /**
+     * @notice Builds a pseudo-random 128-byte padded uncompressed BLS public key, for the generated
+     * `fuzzValidator`. It takes and returns the state of the pseudo-random stream, like a
+     * generated fuzz factory.
+     * @dev The key is two 48-byte coordinates that are each preceded by 16 bytes of zero padding,
+     * the format that `BLST.unPadUncompressedBlsPublicKey` expects. The bytes are not a point on
+     * the curve. Internal and unused outside of tests, so it adds nothing to the deployed bytecode.
+     */
+    function fuzzBlsPublicKey(
+        uint256 seed
+    ) internal pure returns (bytes memory key, uint256 next) {
+        next = seed;
+        key = new bytes(128);
+        for (uint256 i = 0; i < 128;) {
+            // the first 16 bytes of each 64-byte half stay zero
+            if (i % 64 >= 16) {
+                next = uint256(keccak256(abi.encode(next)));
+                key[i] = bytes1(uint8(next));
+            }
+            unchecked {
+                ++i;
+            }
+        }
     }
 }

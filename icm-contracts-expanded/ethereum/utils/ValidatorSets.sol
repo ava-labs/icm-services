@@ -24,6 +24,7 @@ struct Validator {
     //    length=BLST.BLS_UNCOMPRESSED_PUBLIC_KEY_INPUT_LENGTH,
     //    method="BLST.padUncompressedBLSPublicKey",
     //  )]
+    // #[fuzz(method="fuzzBlsPublicKey")]
     bytes blsPublicKey;
     uint64 weight;
 }
@@ -309,6 +310,29 @@ library ValidatorSets {
         return a < b ? keccak256(abi.encodePacked(uint256(0), a, b)) : keccak256(abi.encodePacked(uint256(0), b, a));
     }
 
+    /**
+     * @notice Builds a pseudo-random 128-byte padded uncompressed BLS public key, for the generated
+     * `fuzzValidator`. It takes and returns the state of the pseudo-random stream, like a
+     * generated fuzz factory.
+     * @dev The key is two 48-byte coordinates that are each preceded by 16 bytes of zero padding,
+     * the format that `BLST.unPadUncompressedBlsPublicKey` expects. The bytes are not a point on
+     * the curve. Internal and unused outside of tests, so it adds nothing to the deployed bytecode.
+     */
+    function fuzzBlsPublicKey(uint256 seed) internal pure returns (bytes memory key, uint256 next) {
+        next = seed;
+        key = new bytes(128);
+        for (uint256 i = 0; i < 128;) {
+            // the first 16 bytes of each 64-byte half stay zero
+            if (i % 64 >= 16) {
+                next = uint256(keccak256(abi.encode(next)));
+                key[i] = bytes1(uint8(next));
+            }
+            unchecked {
+                ++i;
+            }
+        }
+    }
+
     function packValidator(Validator memory obj) internal pure returns (bytes memory) {
         return abi.encodePacked(BLST.unPadUncompressedBlsPublicKey(obj.blsPublicKey), abi.encodePacked(obj.weight));
     }
@@ -468,6 +492,86 @@ library ValidatorSets {
 
         return (_initial_length - data.length, result);
         /* solhint-enable var-name-mixedcase */
+    }
+
+    function fuzzValidator(uint256 seed) internal pure returns (Validator memory x, uint256 next) {
+        next = seed;
+        (x.blsPublicKey, next) = fuzzBlsPublicKey(next);
+        next = uint256(keccak256(abi.encode(next)));
+        x.weight = uint64(next);
+    }
+
+    function fuzzValidatorSetMerkleCommitment(uint256 seed)
+        internal
+        pure
+        returns (ValidatorSetMerkleCommitment memory x, uint256 next)
+    {
+        next = seed;
+        next = uint256(keccak256(abi.encode(next)));
+        x.avalancheBlockchainID = bytes32(bytes32(next));
+        next = uint256(keccak256(abi.encode(next)));
+        x.root = bytes32(bytes32(next));
+        next = uint256(keccak256(abi.encode(next)));
+        x.totalWeight = uint64(next);
+        next = uint256(keccak256(abi.encode(next)));
+        x.pChainHeight = uint64(next);
+        next = uint256(keccak256(abi.encode(next)));
+        x.pChainTimestamp = uint64(next);
+    }
+
+    function fuzzValidatorSetMerkleAttestation(uint256 seed)
+        internal
+        pure
+        returns (ValidatorSetMerkleAttestation memory x, uint256 next)
+    {
+        next = seed;
+        {
+            next = uint256(keccak256(abi.encode(next)));
+            Validator[] memory items0 = new Validator[](next % 41);
+            for (uint256 index0; index0 < items0.length;) {
+                (items0[index0], next) = fuzzValidator(next);
+                unchecked {
+                    ++index0;
+                }
+            }
+            x.signers = items0;
+        }
+        {
+            next = uint256(keccak256(abi.encode(next)));
+            bytes32[] memory items0 = new bytes32[](next % 41);
+            for (uint256 index0; index0 < items0.length;) {
+                next = uint256(keccak256(abi.encode(next)));
+                items0[index0] = bytes32(bytes32(next));
+                unchecked {
+                    ++index0;
+                }
+            }
+            x.proof = items0;
+        }
+        {
+            next = uint256(keccak256(abi.encode(next)));
+            bool[] memory items0 = new bool[](next % 41);
+            for (uint256 index0; index0 < items0.length;) {
+                next = uint256(keccak256(abi.encode(next)));
+                items0[index0] = (next & 1) == 1;
+                unchecked {
+                    ++index0;
+                }
+            }
+            x.proofFlags = items0;
+        }
+        {
+            next = uint256(keccak256(abi.encode(next)));
+            bytes memory data0 = new bytes(next % 41);
+            for (uint256 index0; index0 < data0.length;) {
+                next = uint256(keccak256(abi.encode(next)));
+                data0[index0] = bytes1(uint8(next));
+                unchecked {
+                    ++index0;
+                }
+            }
+            x.aggregateBlsSig = data0;
+        }
     }
 }
 

@@ -70,5 +70,37 @@ library ICM {
         return (_initial_length - data.length, result);
         /* solhint-enable var-name-mixedcase */
     }
+
+    function fuzzICMMessage(uint256 seed) internal pure returns (ICMMessage memory x, uint256 next) {
+        next = seed;
+        {
+            next = uint256(keccak256(abi.encode(next)));
+            bytes memory data0 = new bytes(next % 41);
+            for (uint256 index0; index0 < data0.length;) {
+                next = uint256(keccak256(abi.encode(next)));
+                data0[index0] = bytes1(uint8(next));
+                unchecked {
+                    ++index0;
+                }
+            }
+            x.rawMessage = data0;
+        }
+        next = uint256(keccak256(abi.encode(next)));
+        x.sourceNetworkID = uint32(next);
+        next = uint256(keccak256(abi.encode(next)));
+        x.sourceBlockchainID = bytes32(bytes32(next));
+        {
+            next = uint256(keccak256(abi.encode(next)));
+            bytes memory data0 = new bytes(next % 41);
+            for (uint256 index0; index0 < data0.length;) {
+                next = uint256(keccak256(abi.encode(next)));
+                data0[index0] = bytes1(uint8(next));
+                unchecked {
+                    ++index0;
+                }
+            }
+            x.attestation = data0;
+        }
+    }
 }
 

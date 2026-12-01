@@ -77,13 +77,18 @@ pub struct ItemRecord {
 }
 
 impl ItemRecord {
-    /// The `length` annotation on the field at `index`. The generated `pack` is the one that
-    /// enforces it, so its annotation wins and unpack's is the fallback.
+    /// The `length` annotation that constrains the value of the field at `index`. The generated
+    /// `pack` is the one that enforces it, so its annotation wins and unpack's is the fallback.
+    ///
+    /// A direction that hands the field to a `method` does not count: there the annotation
+    /// constrains the bytes the method reads or writes, which need not be the field's length.
     pub fn field_length(&self, index: usize) -> Option<&LengthSpec> {
         [&self.pack, &self.unpack]
             .into_iter()
             .flatten()
-            .find_map(|generated| generated.fields.get(index)?.length.as_ref())
+            .filter_map(|generated| generated.fields.get(index))
+            .filter(|field| field.mode == FieldMode::Auto)
+            .find_map(|field| field.length.as_ref())
     }
 
     /// Whether the field at `index` is skipped in every recorded direction: it is neither

@@ -326,6 +326,64 @@ function fuzzSizes(uint256 seed) pure returns (Sizes memory x, uint256 next) {
     }
 }
 
+// A length on a field that a method handles constrains the bytes of the method, not the value of
+// the field, so the factory ignores it.
+// #[pack()]
+// #[unpack()]
+struct MethodLength {
+    // #[pack(method="packPadded")]
+    // #[unpack(length=4, method="unpackPadded")]
+    bytes padded;
+}
+
+function packMethodLength(MethodLength memory obj) pure returns (bytes memory) {
+    return abi.encodePacked(packPadded(obj.padded));
+}
+
+function unpackMethodLength(bytes memory data) pure returns (uint256, MethodLength memory) {
+    /* solhint-disable no-inline-assembly */
+    /* solhint-disable var-name-mixedcase */
+    uint256 _initial_length;
+    assembly { _initial_length := mload(data) }
+    MethodLength memory result;
+
+    bytes memory padded;
+    {
+        uint256 length = 4;
+        require(length <= data.length, "unpackMethodLength: data too short for padded");
+        bytes memory _slice = new bytes(length);
+        assembly { mcopy(add(_slice, 32), add(data, 32), length) }
+        padded = unpackPadded(_slice);
+        assembly {
+            let _data_orig_len := mload(data)
+            data := add(data, length)
+            mstore(data, sub(_data_orig_len, length))
+        }
+    }
+    result.padded = padded;
+    uint256 _final_length;
+    assembly { _final_length := mload(data) }
+    return (_initial_length - _final_length, result);
+    /* solhint-enable no-inline-assembly */
+    /* solhint-enable var-name-mixedcase */
+}
+
+function fuzzMethodLength(uint256 seed) pure returns (MethodLength memory x, uint256 next) {
+    next = seed;
+    {
+        next = uint256(keccak256(abi.encode(next)));
+        bytes memory data0 = new bytes(next % 41);
+        for (uint256 index0; index0 < data0.length;) {
+            next = uint256(keccak256(abi.encode(next)));
+            data0[index0] = bytes1(uint8(next));
+            unchecked {
+                ++index0;
+            }
+        }
+        x.padded = data0;
+    }
+}
+
 // Nested structs, arrays of structs and arrays of arrays.
 // #[pack()]
 // #[unpack()]
@@ -724,6 +782,14 @@ library Wire {
         next = uint256(keccak256(abi.encode(next)));
         x.mode = Mode(uint8(next % 3));
     }
+}
+
+function packPadded(bytes memory padded) pure returns (bytes memory) {
+    return abi.encodePacked(padded.length, padded);
+}
+
+function unpackPadded(bytes memory data) pure returns (bytes memory) {
+    return data;
 }
 
 function packReceipts(Receipt[] memory receipts) pure returns (bytes memory) {
