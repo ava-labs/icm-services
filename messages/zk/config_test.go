@@ -49,10 +49,18 @@ func TestConfigFromMapNumericSettings(t *testing.T) {
 			expectedError: "seconds-per-slot must be a non-negative integer",
 		},
 		{
-			name:          "seconds per slot is not a number",
+			// A number written as a string is present but of the wrong type, which must not be
+			// reported as a missing setting.
+			name:          "seconds per slot is a string",
 			key:           "seconds-per-slot",
 			value:         "12",
-			expectedError: "seconds-per-slot not found",
+			expectedError: "seconds-per-slot must be a number, got string",
+		},
+		{
+			name:          "genesis time is null",
+			key:           "beacon-genesis-time",
+			value:         nil,
+			expectedError: "beacon-genesis-time must be a number, got <nil>",
 		},
 		{
 			name:          "negative genesis time",
@@ -91,6 +99,20 @@ func TestConfigFromMapNumericSettings(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.NotZero(t, cfg.SecondsPerSlot)
+		})
+	}
+}
+
+// A numeric setting that is absent is reported as not found, which is a different mistake from
+// supplying it with the wrong type.
+func TestConfigFromMapMissingNumericSettings(t *testing.T) {
+	for _, key := range []string{"seconds-per-slot", "beacon-genesis-time"} {
+		t.Run(key, func(t *testing.T) {
+			settings := maps.Clone(messageProtocolConfig.Settings)
+			delete(settings, key)
+
+			_, err := ConfigFromMap(settings)
+			require.ErrorContains(t, err, key+" not found")
 		})
 	}
 }

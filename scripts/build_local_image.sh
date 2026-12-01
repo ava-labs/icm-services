@@ -33,7 +33,12 @@ if [[ -n "$branch_tag" ]]; then
     image_tags+=(-t "$relayer_dockerhub_repo:$branch_tag")
 fi
 
-# The Dockerfile copies the binary from the root of the build context, so the directory the
-# binary was built into is used as the context.
+# The Dockerfile copies the binary from the root of the build context. Build from a context that
+# holds nothing but that binary, so that the rest of the build directory (such as the signature
+# aggregator binary) is not sent to the Docker daemon.
+build_context=$(mktemp -d)
+trap 'rm -rf "$build_context"' EXIT
+cp "$relayer_path" "$build_context/icm-relayer"
+
 echo "Building Docker Image with tags: ${image_tags[*]}"
-docker build "${image_tags[@]}" -f "$RELAYER_PATH/Dockerfile" "$(dirname "$relayer_path")"
+docker build "${image_tags[@]}" -f "$RELAYER_PATH/Dockerfile" "$build_context"

@@ -103,9 +103,13 @@ func ConfigFromMap(m map[string]any) (*Config, error) {
 // map are decoded from JSON as float64, and converting one to uint64 unchecked would silently
 // truncate a fraction (0.5 becomes 0) and has no defined result for a negative value.
 func uintSetting(m map[string]any, key string) (uint64, error) {
-	value, ok := m[key].(float64)
+	raw, ok := m[key]
 	if !ok {
 		return 0, fmt.Errorf("%s not found", key)
+	}
+	value, ok := raw.(float64)
+	if !ok {
+		return 0, fmt.Errorf("%s must be a number, got %T", key, raw)
 	}
 	// The comparison with Trunc also rejects NaN. MaxUint64 rounds up to 2^64 as a float64, the
 	// first value that no longer fits.
