@@ -1,7 +1,7 @@
 //! This module contains the tools the fuzz rule uses to read `#[fuzz(...)]` annotations.
-//! Unlike `#[pack]` and `#[unpack]`, the annotation only exists on struct fields: it carries the
-//! one thing a generated factory cannot infer, which is how to build a value of a type the rule
-//! has no way to build itself.
+//! Unlike `#[pack]` and `#[unpack]`, the annotation carries only what a generated factory cannot
+//! infer. On a field, `method` says how to build a value of a type the rule has no way to build
+//! itself. On a struct, `ignore` opts it out of having a factory at all.
 
 use reforge::PreprocessingData;
 use solar::sema::Gcx;
@@ -16,6 +16,44 @@ pub struct FieldArgs {
     /// rule would generate. It is called as `method(next)` and returns the value and the advanced
     /// stream, like a generated factory.
     pub method: Option<String>,
+}
+
+/// Fetches the comment preceding `struct_def` and returns whether its `#[fuzz(...)]` annotation
+/// opts it out of having a factory, or an error if the annotation is malformed.
+pub fn parse_ignore(
+    ctx: &Gcx,
+    struct_def: &Struct<'_>,
+    data: &mut PreprocessingData<'_>,
+) -> eyre::Result<bool> {
+    let comment = reforge::get_comment(ctx, struct_def.source, struct_def.span, data);
+    parse_ignore_comment(comment.as_deref(), struct_def.name.as_str())
+}
+
+/// Pure string-parsing layer: whether the pre-fetched comment of a struct says `ignore`.
+pub(crate) fn parse_ignore_comment(comment: Option<&str>, struct_name: &str) -> eyre::Result<bool> {
+    let location = format!("`{struct_name}`");
+    let Some(args) = comment
+        .map(|c| annotation_text(c, "#[fuzz(", &location))
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(false);
+    };
+
+    let mut ignore = false;
+    for arg in split_args(&args) {
+        match arg.trim() {
+            "" => {}
+            "ignore" => ignore = true,
+            arg => match arg.split_once('=') {
+                Some((key, _)) => {
+                    eyre::bail!("unknown key `{}` in #[fuzz(...)] on {location}", key.trim())
+                }
+                None => eyre::bail!("unknown flag `{arg}` in #[fuzz(...)] on {location}"),
+            },
+        }
+    }
+    Ok(ignore)
 }
 
 /// Fetches the comment preceding each field of `struct_def` and parses its `#[fuzz(...)]`
@@ -129,6 +167,35 @@ mod tests {
     fn test_empty_annotation_is_allowed() {
         let fields = parse(&[Some("#[fuzz()]")]).unwrap();
         assert_eq!(fields[0], FieldArgs::default());
+    }
+
+    #[test]
+    fn test_ignore() {
+        let ignore = |comment: Option<&str>| parse_ignore_comment(comment, "Foo").unwrap();
+        assert!(!ignore(None));
+        assert!(!ignore(Some("// #[pack()]\n// #[unpack()]")));
+        assert!(!ignore(Some("// #[fuzz()]")));
+        assert!(ignore(Some("// #[fuzz(ignore)]")));
+        assert!(ignore(Some(
+            "// #[pack()]\n// #[unpack()]\n// #[fuzz( ignore )]"
+        )));
+    }
+
+    #[test]
+    fn test_ignore_errors() {
+        let err = |comment: &str| {
+            parse_ignore_comment(Some(comment), "Foo")
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(
+            err("#[fuzz(skip)]"),
+            "unknown flag `skip` in #[fuzz(...)] on `Foo`"
+        );
+        assert_eq!(
+            err("#[fuzz(method=\"x\")]"),
+            "unknown key `method` in #[fuzz(...)] on `Foo`"
+        );
     }
 
     #[test]

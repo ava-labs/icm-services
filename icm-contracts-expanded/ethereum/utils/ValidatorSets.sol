@@ -46,6 +46,7 @@ struct ValidatorSetMerkleCommitment {
 /// @dev The signers must be stored in increasing lexicographic order by their BLS public key.
 // #[pack(contract="ValidatorSets", visibility="internal")]
 // #[unpack(contract="ValidatorSets", visibility="internal", calldata)]
+// #[fuzz(ignore)]
 struct ValidatorSetMerkleAttestation {
     // #[pack(length=uint32)]
     // #[unpack(length=uint32)]
@@ -517,61 +518,6 @@ library ValidatorSets {
         x.pChainHeight = uint64(next);
         next = uint256(keccak256(abi.encode(next)));
         x.pChainTimestamp = uint64(next);
-    }
-
-    function fuzzValidatorSetMerkleAttestation(uint256 seed)
-        internal
-        pure
-        returns (ValidatorSetMerkleAttestation memory x, uint256 next)
-    {
-        next = seed;
-        {
-            next = uint256(keccak256(abi.encode(next)));
-            Validator[] memory items0 = new Validator[](next % 41);
-            for (uint256 index0; index0 < items0.length;) {
-                (items0[index0], next) = fuzzValidator(next);
-                unchecked {
-                    ++index0;
-                }
-            }
-            x.signers = items0;
-        }
-        {
-            next = uint256(keccak256(abi.encode(next)));
-            bytes32[] memory items0 = new bytes32[](next % 41);
-            for (uint256 index0; index0 < items0.length;) {
-                next = uint256(keccak256(abi.encode(next)));
-                items0[index0] = bytes32(bytes32(next));
-                unchecked {
-                    ++index0;
-                }
-            }
-            x.proof = items0;
-        }
-        {
-            next = uint256(keccak256(abi.encode(next)));
-            bool[] memory items0 = new bool[](next % 41);
-            for (uint256 index0; index0 < items0.length;) {
-                next = uint256(keccak256(abi.encode(next)));
-                items0[index0] = (next & 1) == 1;
-                unchecked {
-                    ++index0;
-                }
-            }
-            x.proofFlags = items0;
-        }
-        {
-            next = uint256(keccak256(abi.encode(next)));
-            bytes memory data0 = new bytes(next % 41);
-            for (uint256 index0; index0 < data0.length;) {
-                next = uint256(keccak256(abi.encode(next)));
-                data0[index0] = bytes1(uint8(next));
-                unchecked {
-                    ++index0;
-                }
-            }
-            x.aggregateBlsSig = data0;
-        }
     }
 }
 

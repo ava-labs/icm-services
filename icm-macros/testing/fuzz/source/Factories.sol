@@ -96,6 +96,30 @@ struct BuiltOnUnbuildable {
     Unbuildable inner;
 }
 
+// Opted out of having a factory.
+// #[pack()]
+// #[unpack()]
+// #[fuzz(ignore)]
+struct Opaque {
+    bytes data;
+}
+
+// A struct that has an ignored field type says how to build it.
+// #[pack()]
+// #[unpack()]
+struct HoldsOpaque {
+    // #[fuzz(method="fuzzOpaque")]
+    Opaque inner;
+    uint64 count;
+}
+
+// Without that, no factory can be derived for it.
+// #[pack()]
+// #[unpack()]
+struct HoldsOpaqueNoMethod {
+    Opaque inner;
+}
+
 library Wire {
     // A factory placed in a library.
     // #[pack()]
@@ -104,6 +128,11 @@ library Wire {
         uint64 height;
         Mode mode;
     }
+}
+
+function fuzzOpaque(uint256 seed) pure returns (Opaque memory opaque, uint256 next) {
+    next = seed;
+    opaque.data = abi.encodePacked(next);
 }
 
 function packPadded(bytes memory padded) pure returns (bytes memory) {

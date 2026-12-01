@@ -726,6 +726,138 @@ function unpackBuiltOnUnbuildable(bytes memory data) pure returns (uint256, Buil
     /* solhint-enable var-name-mixedcase */
 }
 
+// Opted out of having a factory.
+// #[pack()]
+// #[unpack()]
+// #[fuzz(ignore)]
+struct Opaque {
+    bytes data;
+}
+
+function packOpaque(Opaque memory obj) pure returns (bytes memory) {
+    return abi.encodePacked(abi.encodePacked(obj.data.length, obj.data));
+}
+
+function unpackOpaque(bytes memory data) pure returns (uint256, Opaque memory) {
+    /* solhint-disable no-inline-assembly */
+    /* solhint-disable var-name-mixedcase */
+    uint256 _initial_length;
+    assembly { _initial_length := mload(data) }
+    Opaque memory result;
+
+    bytes memory data_;
+    {
+        uint256 data_length;
+        assembly { data_length := mload(add(data, 32)) }
+        data_ = new bytes(data_length);
+        assembly {
+            mcopy(add(data_, 32), add(data, 64), data_length)
+            let _data_orig_len := mload(data)
+            data := add(data, add(32, data_length))
+            mstore(data, sub(_data_orig_len, add(32, data_length)))
+        }
+    }
+    result.data = data_;
+    uint256 _final_length;
+    assembly { _final_length := mload(data) }
+    return (_initial_length - _final_length, result);
+    /* solhint-enable no-inline-assembly */
+    /* solhint-enable var-name-mixedcase */
+}
+
+// A struct that has an ignored field type says how to build it.
+// #[pack()]
+// #[unpack()]
+struct HoldsOpaque {
+    // #[fuzz(method="fuzzOpaque")]
+    Opaque inner;
+    uint64 count;
+}
+
+function packHoldsOpaque(HoldsOpaque memory obj) pure returns (bytes memory) {
+    return abi.encodePacked(packOpaque(obj.inner), abi.encodePacked(obj.count));
+}
+
+function unpackHoldsOpaque(bytes memory data) pure returns (uint256, HoldsOpaque memory) {
+    /* solhint-disable no-inline-assembly */
+    /* solhint-disable var-name-mixedcase */
+    uint256 _initial_length;
+    assembly { _initial_length := mload(data) }
+    HoldsOpaque memory result;
+
+    Opaque memory inner;
+    {
+        uint256 _len_before;
+        assembly { _len_before := mload(data) }
+        uint256 read;
+        (read, inner) = unpackOpaque(data);
+        assembly {
+            data := add(data, read)
+            mstore(data, sub(_len_before, read))
+        }
+    }
+    result.inner = inner;
+    uint64 count;
+    assembly {
+        count := shr(192, mload(add(data, 32)))
+    }
+    assembly {
+        let _data_new_len := sub(mload(data), 8)
+        data := add(data, 8)
+        mstore(data, _data_new_len)
+    }
+    result.count = count;
+    uint256 _final_length;
+    assembly { _final_length := mload(data) }
+    return (_initial_length - _final_length, result);
+    /* solhint-enable no-inline-assembly */
+    /* solhint-enable var-name-mixedcase */
+}
+
+function fuzzHoldsOpaque(uint256 seed) pure returns (HoldsOpaque memory x, uint256 next) {
+    next = seed;
+    (x.inner, next) = fuzzOpaque(next);
+    next = uint256(keccak256(abi.encode(next)));
+    x.count = uint64(next);
+}
+
+// Without that, no factory can be derived for it.
+// #[pack()]
+// #[unpack()]
+struct HoldsOpaqueNoMethod {
+    Opaque inner;
+}
+
+function packHoldsOpaqueNoMethod(HoldsOpaqueNoMethod memory obj) pure returns (bytes memory) {
+    return abi.encodePacked(packOpaque(obj.inner));
+}
+
+function unpackHoldsOpaqueNoMethod(bytes memory data) pure returns (uint256, HoldsOpaqueNoMethod memory) {
+    /* solhint-disable no-inline-assembly */
+    /* solhint-disable var-name-mixedcase */
+    uint256 _initial_length;
+    assembly { _initial_length := mload(data) }
+    HoldsOpaqueNoMethod memory result;
+
+    Opaque memory inner;
+    {
+        uint256 _len_before;
+        assembly { _len_before := mload(data) }
+        uint256 read;
+        (read, inner) = unpackOpaque(data);
+        assembly {
+            data := add(data, read)
+            mstore(data, sub(_len_before, read))
+        }
+    }
+    result.inner = inner;
+    uint256 _final_length;
+    assembly { _final_length := mload(data) }
+    return (_initial_length - _final_length, result);
+    /* solhint-enable no-inline-assembly */
+    /* solhint-enable var-name-mixedcase */
+}
+
 library Wire {
     // A factory placed in a library.
     // #[pack()]
@@ -782,6 +914,11 @@ library Wire {
         next = uint256(keccak256(abi.encode(next)));
         x.mode = Mode(uint8(next % 3));
     }
+}
+
+function fuzzOpaque(uint256 seed) pure returns (Opaque memory opaque, uint256 next) {
+    next = seed;
+    opaque.data = abi.encodePacked(next);
 }
 
 function packPadded(bytes memory padded) pure returns (bytes memory) {

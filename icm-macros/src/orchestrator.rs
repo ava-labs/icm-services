@@ -74,6 +74,8 @@ pub struct ItemRecord {
     /// The `#[fuzz(...)]` annotation of each struct field in declaration order. Empty when no
     /// field has one, and for enums.
     pub fuzz: Vec<fuzz::FieldArgs>,
+    /// Whether the struct is annotated `#[fuzz(ignore)]`.
+    pub fuzz_ignored: bool,
 }
 
 impl ItemRecord {
@@ -225,9 +227,12 @@ impl PackState<Original> {
         &mut self,
         ctx: &Gcx,
         item: &impl HirItem,
+        ignored: bool,
         fields: Vec<fuzz::FieldArgs>,
     ) -> foundry_compilers::error::Result<()> {
-        self.entry(ctx, item)?.fuzz = fields;
+        let record = self.entry(ctx, item)?;
+        record.fuzz_ignored = ignored;
+        record.fuzz = fields;
         Ok(())
     }
 

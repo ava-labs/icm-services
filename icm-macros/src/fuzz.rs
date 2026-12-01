@@ -1,8 +1,11 @@
 //! This contains the macro definitions for deriving fuzz factories on Solidity structs.
 //!
 //! A factory builds one valid value of a struct from a seed, for use by fuzz tests. Deriving it is
-//! automatic for every struct that has both `#[pack]` and `#[unpack]`, so there is no annotation
-//! on the struct itself. The one annotation is on a field:
+//! automatic for every struct that has both `#[pack]` and `#[unpack]`. There are two annotations,
+//! and both only say what cannot be inferred.
+//!
+//! `#[fuzz(ignore)]` on a struct: no factory is derived for it. A struct that has a field of this
+//! type then has to say how to build it, with `#[fuzz(method = ...)]` on that field.
 //!
 //! `#[fuzz(method = "name")]`: the field's value is built by calling the hand-written factory
 //! `name` instead of generated code. This is for a type the derived factory has no way to build
@@ -33,18 +36,20 @@ use builder::{Call, Emitter};
 
 pub use hooks::FieldArgs;
 
-/// Reads the `#[fuzz(...)]` annotations of every struct and records them in `state`. A struct
-/// whose fields carry none is not recorded.
+/// Reads the `#[fuzz(...)]` annotations of every struct and its fields and records them in
+/// `state`. A struct that carries none is not recorded.
 pub fn record_fuzz_annotations(
     ctx: &Gcx,
     data: &mut PreprocessingData<'_>,
     state: &mut PackState,
 ) -> foundry_compilers::error::Result<()> {
     for struct_def in ctx.hir.structs() {
+        let ignored = hooks::parse_ignore(ctx, struct_def, data)
+            .map_err(foundry_compilers::error::SolcError::msg)?;
         let fields = hooks::parse_fields(ctx, struct_def, data)
             .map_err(foundry_compilers::error::SolcError::msg)?;
-        if fields.iter().any(|field| *field != FieldArgs::default()) {
-            state.record_fuzz(ctx, struct_def, fields)?;
+        if ignored || fields.iter().any(|field| *field != FieldArgs::default()) {
+            state.record_fuzz(ctx, struct_def, ignored, fields)?;
         }
     }
     Ok(())
@@ -76,6 +81,11 @@ pub fn derive_fuzz_with(
         let (Some(pack), Some(_)) = (&record.pack, &record.unpack) else {
             continue;
         };
+        // An explicit opt-out is not reported: structs that contain this one have to say how to
+        // build it instead, and are reported if they do not.
+        if record.fuzz_ignored {
+            continue;
+        }
         match Emitter::new(ctx, struct_def, record, pack.contract) {
             Ok(emitter) => candidates.push((id, pack.contract, emitter)),
             Err(reason) => warn_skipped(struct_def.name, &reason),

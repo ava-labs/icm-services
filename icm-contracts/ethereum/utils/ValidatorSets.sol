@@ -42,6 +42,7 @@ struct ValidatorSetMerkleCommitment {
 /// @dev The signers must be stored in increasing lexicographic order by their BLS public key.
 // #[pack(contract="ValidatorSets", visibility="internal")]
 // #[unpack(contract="ValidatorSets", visibility="internal", calldata)]
+// #[fuzz(ignore)]
 struct ValidatorSetMerkleAttestation {
     // #[pack(length=uint32)]
     // #[unpack(length=uint32)]
