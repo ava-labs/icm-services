@@ -53,6 +53,13 @@ fn length_guard(fn_name: &str, field_name: &str, len_expr: &str, expr: &str) -> 
     format!("\nrequire({len_expr} == ({expr}), \"{fn_name}: invalid {field_name} length\");")
 }
 
+/// The name of the generated pack function for the item called `item_name`: the `name`
+/// override if one was given, otherwise `pack{item_name}`. Shared with the orchestrator's
+/// scratchpad so that the recorded name cannot drift from the emitted one.
+pub fn pack_fn_name(name_override: Option<&str>, item_name: &str) -> String {
+    name_override.map_or_else(|| format!("pack{item_name}"), str::to_string)
+}
+
 /// Generates a Solidity `pack` function for an enum type.
 /// Enums are value types that are encoded directly via abi.encodePacked.
 pub fn pack_enum(enum_def: &Enum, args: PackArgs, type_name: &str) -> eyre::Result<String> {
@@ -66,9 +73,7 @@ pub fn pack_enum(enum_def: &Enum, args: PackArgs, type_name: &str) -> eyre::Resu
             enum_def.name,
         );
     }
-    let fn_name = args
-        .name
-        .unwrap_or_else(|| format!("pack{}", enum_def.name));
+    let fn_name = pack_fn_name(args.name.as_deref(), enum_def.name.as_str());
     let vis = vis_prefix(&args.visibility);
     let assert_lines: String = args
         .assert
@@ -78,6 +83,7 @@ pub fn pack_enum(enum_def: &Enum, args: PackArgs, type_name: &str) -> eyre::Resu
             format!("\n{}", emit_assert(&a.comment, &expr))
         })
         .collect();
+    let (open, close) = crate::solhint::solhint_guards(&["reason-string"]);
     Ok(if assert_lines.is_empty() {
         format!(
             "function {fn_name}({type_name} obj) {vis}pure returns (bytes memory) {{\n    return abi.encodePacked(obj);\n}}"
@@ -85,8 +91,8 @@ pub fn pack_enum(enum_def: &Enum, args: PackArgs, type_name: &str) -> eyre::Resu
     } else {
         format!(
             "function {fn_name}({type_name} obj) {vis}pure returns (bytes memory) {{\
-            \n    bytes memory result = abi.encodePacked(obj);{assert_lines}\
-            \n    return result;\
+            \n    {open}bytes memory result = abi.encodePacked(obj);{assert_lines}\
+            \n    return result;{close}\
             \n}}"
         )
     })
@@ -108,15 +114,15 @@ pub fn pack_struct(
             struct_def.name,
         );
     }
-    let fn_name = args
-        .name
-        .unwrap_or_else(|| format!("pack{}", struct_def.name));
+    let fn_name = pack_fn_name(args.name.as_deref(), struct_def.name.as_str());
     // the arguments that will be passed to abi.encodePacked
     let mut encode_packed_args = Vec::new();
     // packing functions that need to be expanded recursively
     let mut recursive_packings = Vec::new();
     // the body of the packing function
     let mut body = String::new();
+    // whether any `{name}_bytes` local was emitted, which trips solhint's var-name-mixedcase
+    let mut has_bytes_locals = false;
 
     for (&field_id, field_args) in struct_def.fields.iter().zip(args.fields.iter()) {
         if field_args.ignore {
@@ -133,6 +139,7 @@ pub fn pack_struct(
                 // constrains that output rather than the field itself.
                 LengthSpec::Constant(expr) => {
                     let output = format!("{name}_bytes");
+                    has_bytes_locals = true;
                     body.push_str(&format!("\nbytes memory {output} = {packed};"));
                     body.push_str(&length_guard(
                         &fn_name,
@@ -164,6 +171,7 @@ pub fn pack_struct(
                         ));
                     }
                     let output = format!("{name}_bytes");
+                    has_bytes_locals = true;
                     // this will need to be handled recursively
                     recursive_packings.push(PackingTreeNode {
                         root: name,
@@ -210,6 +218,20 @@ pub fn pack_struct(
         body.push_str(&format!("\n{{{expansion}\n}}"));
     }
     let vis = vis_prefix(&args.visibility);
+    let mut rules: Vec<&str> = Vec::new();
+    if has_bytes_locals {
+        rules.push("var-name-mixedcase");
+    }
+    if !args.assert.is_empty() {
+        rules.push("reason-string");
+    }
+    let (open, close) = crate::solhint::solhint_guards(&rules);
+    let body_prefix = if body.is_empty() {
+        String::new()
+    } else {
+        format!("{body}\n    ")
+    };
+
     let assert_lines: String = args
         .assert
         .iter()
@@ -221,12 +243,12 @@ pub fn pack_struct(
     Ok(if assert_lines.is_empty() {
         format!(
             "\nfunction {fn_name}({type_name} memory obj) {vis}pure returns (bytes memory)\
-            {{\n    {body}\n    return abi.encodePacked({encode_packed_args});\n}}"
+        {{\n    {open}{body_prefix}return abi.encodePacked({encode_packed_args});{close}\n}}"
         )
     } else {
         format!(
             "\nfunction {fn_name}({type_name} memory obj) {vis}pure returns (bytes memory)\
-            {{\n    {body}\n    bytes memory result = abi.encodePacked({encode_packed_args});{assert_lines}\n    return result;\n}}"
+            {{\n    {open}{body_prefix}\n    bytes memory result = abi.encodePacked({encode_packed_args});{assert_lines}\n    return result;{close}\n}}"
         )
     })
 }
