@@ -21,8 +21,8 @@ use solar::sema::Gcx;
 use solar::sema::hir::{ContractId, ItemId, SourceId, Struct, Type, TypeKind};
 
 use crate::common::{
-    AssertDef, CommentVisitor, LengthSpec, Unvalidated, Validated, ValidationState,
-    annotation_args, find_closing_paren, join_segments, parse_closure, split_args,
+    AssertDef, LengthSpec, Unvalidated, Validated, ValidationState, annotation_text, parse_closure,
+    split_args,
 };
 
 pub struct UnpackArgs {
@@ -202,24 +202,9 @@ pub(crate) fn parse_comment(
     field_meta: &[(Option<String>, bool, String)],
     struct_name: &str,
 ) -> eyre::Result<Option<RawUnpackArgs>> {
-    // annotation_args handles error detection for malformed annotations (unterminated
-    // strings, unbalanced parens) and tells us whether the annotation is present.
-    // CommentVisitor is then used for the actual content extraction, since annotation_args
-    // does not strip the `//` / `* ` comment-line prefixes needed for multi-line annotations.
-    let Some(_) = annotation_args(comment, "#[unpack(")? else {
+    let Some(args_str) = annotation_text(comment, "#[unpack(", &format!("`{struct_name}`"))? else {
         return Ok(None);
     };
-    let pack_start = comment.find("#[unpack(").unwrap(); // safe: annotation_args confirmed it
-    let args_start = pack_start + "#[unpack(".len();
-    let Some(closing) = find_closing_paren(&comment[args_start..]) else {
-        return Err(eyre::eyre!(
-            "#[unpack(...)] annotation on `{struct_name}` has an unclosed `(` \
-             — check for an unbalanced or stray `\"`"
-        ));
-    };
-    let args_end = args_start + closing;
-    let args_segments = CommentVisitor::new(comment, args_start, args_end).parse();
-    let args_str = join_segments(&args_segments);
 
     let mut contract = None;
     let mut name = None;
@@ -296,28 +281,17 @@ fn parse_field_args(
     memory: bool,
     field_name: &str,
 ) -> eyre::Result<FieldArgs<Unvalidated>> {
-    let annotation = comment
-        .map(|c| annotation_args(c, "#[unpack("))
+    let location = format!("field `{field_name}`");
+    let Some(args_str) = comment
+        .map(|c| annotation_text(c, "#[unpack(", &location))
         .transpose()?
-        .flatten();
-    let Some(_) = annotation else {
+        .flatten()
+    else {
         return Ok(FieldArgs {
             memory,
             ..Default::default()
         });
     };
-    let comment = comment.unwrap(); // safe: annotation_args confirmed the annotation is present
-    let pack_start = comment.find("#[unpack(").unwrap();
-    let args_start = pack_start + "#[unpack(".len();
-    let Some(args_end_rel) = find_closing_paren(&comment[args_start..]) else {
-        return Err(eyre::eyre!(
-            "#[unpack(...)] annotation on field `{field_name}` has an unclosed `(` \
-             — check for an unbalanced or stray `\"`"
-        ));
-    };
-    let args_end = args_start + args_end_rel;
-    let args_segments = CommentVisitor::new(comment, args_start, args_end).parse();
-    let args_str = join_segments(&args_segments);
 
     if args_str.trim() == "default" {
         return Ok(FieldArgs {

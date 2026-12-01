@@ -76,88 +76,14 @@
 mod hooks;
 mod methods;
 
-use reforge::{MacroOriginalLocation, OriginalOffset, PreprocessingData};
-use solar::ast::Span;
+use reforge::PreprocessingData;
 use solar::sema::Gcx;
-use solar::sema::hir::{ContractId, SourceId};
+use solar::sema::hir::ContractId;
 
+use crate::common::{insertion_point, qualified_type_name, trigger_location};
 use crate::orchestrator::{FieldMode, GeneratedFn, PackState};
 use crate::pack::hooks::PackArgs;
 use crate::pack::methods::{pack_enum, pack_fn_name, pack_struct};
-
-/// Returns the `(SourceId, offset)` at which derived code should be inserted.
-/// If a target contract is specified (either via `arg_contract` or the item's own `item_contract`),
-/// the offset is just before the contract's closing `}`. Otherwise it falls back to just after
-/// the item's own span.
-fn insertion_point(
-    ctx: &Gcx,
-    arg_contract: Option<ContractId>,
-    item_contract: Option<ContractId>,
-    item_source: SourceId,
-    item_span: Span,
-) -> eyre::Result<(SourceId, OriginalOffset)> {
-    if let Some(contract_id) = arg_contract.or(item_contract) {
-        let contract = ctx.hir.contract(contract_id);
-        let source = ctx
-            .sources
-            .get(contract.source)
-            .ok_or_else(|| eyre::eyre!("contract source not found"))?;
-        Ok((
-            contract.source,
-            OriginalOffset::end_of_contract(&source.file, contract)?,
-        ))
-    } else {
-        let source = ctx
-            .sources
-            .get(item_source)
-            .ok_or_else(|| eyre::eyre!("item source not found"))?;
-        Ok((
-            item_source,
-            OriginalOffset::from_solar_pos(&source.file, item_span.hi())?,
-        ))
-    }
-}
-
-/// Locates the `#[pack(...)]` annotation that triggered generation, so that compiler errors
-/// raised inside the generated code can be attributed to it rather than to the expanded output.
-fn trigger_location(
-    ctx: &Gcx,
-    data: &PreprocessingData<'_>,
-    item_source: SourceId,
-    item_span: Span,
-) -> Option<MacroOriginalLocation> {
-    let source = ctx.sources.get(item_source)?;
-    let path = source.file.name.as_real()?;
-    let content = data.input.get(path)?.content.as_str();
-    let item_start = OriginalOffset::from_solar_pos(&source.file, item_span.lo())
-        .ok()?
-        .get();
-    // The annotation lives in the comment block directly above the item, so search backwards
-    // from the item for the nearest occurrence.
-    let offset = content
-        .get(..item_start.min(content.len()))?
-        .rfind("#[pack")?;
-    let before = &content[..offset];
-    Some(MacroOriginalLocation {
-        file: path.to_path_buf(),
-        line: before.bytes().filter(|&b| b == b'\n').count() + 1,
-        col: offset - before.rfind('\n').map_or(0, |i| i + 1) + 1,
-    })
-}
-
-fn qualified_type_name(
-    ctx: &Gcx,
-    type_name: &str,
-    item_contract: Option<ContractId>,
-    target_contract: Option<ContractId>,
-) -> String {
-    match (item_contract, target_contract) {
-        (Some(item), Some(target)) if item != target => {
-            format!("{}.{}", ctx.hir.contract(item).name, type_name)
-        }
-        _ => type_name.to_string(),
-    }
-}
 
 /// Describes the function generated from `args`, for recording in the [`PackState`].
 /// `placed_in` is the contract the function is emitted into.
@@ -206,7 +132,7 @@ pub fn derive_pack_with(
             struct_def.span,
         )
         .map_err(foundry_compilers::error::SolcError::msg)?;
-        let trigger = trigger_location(ctx, data, struct_def.source, struct_def.span);
+        let trigger = trigger_location(ctx, data, struct_def.source, struct_def.span, "#[pack");
 
         let type_name = qualified_type_name(
             ctx,
@@ -257,7 +183,7 @@ pub fn derive_pack_with(
             enum_def.span,
         )
         .map_err(foundry_compilers::error::SolcError::msg)?;
-        let trigger = trigger_location(ctx, data, enum_def.source, enum_def.span);
+        let trigger = trigger_location(ctx, data, enum_def.source, enum_def.span, "#[pack");
 
         let type_name =
             qualified_type_name(ctx, enum_def.name.as_str(), enum_def.contract, arg.contract);

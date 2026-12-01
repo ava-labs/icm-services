@@ -8,7 +8,7 @@ use solar::ast::{ElementaryType, StateMutability};
 use solar::sema::Gcx;
 use solar::sema::hir::{ContractId, Enum, ExprKind, ItemId, Struct, TypeKind};
 
-use crate::common::{AssertDef, CaptureType, LengthSpec};
+use crate::common::{AssertDef, CaptureType, LengthSpec, custom_type_name, elementary_type_name};
 use crate::unpack::hooks::UnpackArgs;
 
 /// Generates the code to unpack an elementary Solidity type from the front of `data`.
@@ -553,31 +553,6 @@ fn inline_unpack(
         ),
         TypeKind::Err(_) => eyre::bail!("Cannot unpack error types without custom methods"),
     })
-}
-
-/// Returns the Solidity type name for an elementary type.
-fn elementary_type_name(ty: ElementaryType) -> String {
-    match ty {
-        ElementaryType::Bool => "bool".to_string(),
-        ElementaryType::Address(false) => "address".to_string(),
-        ElementaryType::Address(true) => "address payable".to_string(),
-        ElementaryType::UInt(s) => format!("uint{}", s.bits()),
-        ElementaryType::Int(s) => format!("int{}", s.bits()),
-        ElementaryType::FixedBytes(s) => format!("bytes{}", s.bytes()),
-        ElementaryType::Bytes => "bytes".to_string(),
-        ElementaryType::String => "string".to_string(),
-        ElementaryType::Fixed(s, f) => format!("fixed{}x{}", s.bytes(), f.get()),
-        ElementaryType::UFixed(s, f) => format!("ufixed{}x{}", s.bytes(), f.get()),
-    }
-}
-
-fn custom_type_name(ctx: &Gcx, item_id: ItemId) -> String {
-    match item_id {
-        ItemId::Struct(id) => ctx.hir.strukt(id).name.to_string(),
-        ItemId::Enum(id) => ctx.hir.enumm(id).name.to_string(),
-        ItemId::Udvt(id) => ctx.hir.udvt(id).name.to_string(),
-        _ => unreachable!("unexpected ItemId in custom type position"),
-    }
 }
 
 /// Qualifies `name` with its owning contract's name when that contract differs from
