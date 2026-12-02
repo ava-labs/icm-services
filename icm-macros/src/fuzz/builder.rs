@@ -73,6 +73,30 @@ fn root(name: &str) -> &str {
     name.split('.').next().unwrap_or(name)
 }
 
+/// The identifiers a Solidity expression starts a name with, which a local of the same name would
+/// shadow: `HASH_LENGTH * 2` has `HASH_LENGTH`, and `Lengths.HASH_LENGTH` has `Lengths` but not
+/// `HASH_LENGTH`, which is a member. Number literals such as `0x20` and `1e18` are not names.
+fn identifiers(expr: &str) -> impl Iterator<Item = &str> {
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
+    let mut words = Vec::new();
+    let mut start = None;
+    for (index, c) in expr.char_indices().chain([(expr.len(), ' ')]) {
+        match (is_word(c), start) {
+            (true, None) => start = Some(index),
+            (false, Some(from)) => {
+                let word = &expr[from..index];
+                let is_member = expr[..from].trim_end().ends_with('.');
+                if !is_member && !word.starts_with(|c: char| c.is_ascii_digit()) {
+                    words.push(word);
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    words.into_iter()
+}
+
 /// How a factory builds the value of one field.
 enum FieldFactory {
     /// Not built: the field is skipped in every direction, so its value never reaches the wire.
@@ -220,7 +244,7 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
             placed_in,
         );
         let mut used = HashSet::from([root(&type_name).to_string()]);
-        for (&field_id, factory) in struct_def.fields.iter().zip(&factories) {
+        for (index, (&field_id, factory)) in struct_def.fields.iter().zip(&factories).enumerate() {
             match factory {
                 FieldFactory::Skipped => {}
                 FieldFactory::Custom(method) => {
@@ -229,6 +253,10 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
                 FieldFactory::Generated(_) => {
                     let ty = &ctx.hir.variable(field_id).ty;
                     Self::referenced_names(ctx, ty, placed_in, fn_names, &mut used);
+                    // A constant length is emitted as written, so what it names is referred to.
+                    if let Some(LengthSpec::Constant(expr)) = record.field_length(index) {
+                        used.extend(identifiers(expr).map(str::to_string));
+                    }
                 }
             }
         }
@@ -530,5 +558,34 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
             TypeKind::Custom(id) => Self::custom_name(self.ctx, id, self.placed_in),
             _ => unreachable!("the caller checked that the type is supported"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(expr: &str) -> Vec<&str> {
+        identifiers(expr).collect()
+    }
+
+    #[test]
+    fn test_identifiers() {
+        assert_eq!(names("32"), Vec::<&str>::new());
+        assert_eq!(names("seed"), ["seed"]);
+        assert_eq!(names("HASH_LENGTH * 2"), ["HASH_LENGTH"]);
+        assert_eq!(names("(next+1)"), ["next"]);
+        assert_eq!(
+            names("data0 + items0*index0"),
+            ["data0", "items0", "index0"]
+        );
+    }
+
+    #[test]
+    fn test_identifiers_skip_members_and_numbers() {
+        assert_eq!(names("Lengths.HASH_LENGTH"), ["Lengths"]);
+        assert_eq!(names("Lengths . HASH_LENGTH"), ["Lengths"]);
+        assert_eq!(names("0x20 + 1e18"), Vec::<&str>::new());
+        assert_eq!(names("x + a.b.c"), ["x", "a"]);
     }
 }

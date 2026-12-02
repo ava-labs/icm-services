@@ -167,6 +167,17 @@ struct FileLevel {
     Kinds.Kind[] kinds;
 }
 
+uint256 constant seed = 3;
+
+// A constant length named like a parameter of the factory, which the factory steers clear of.
+// #[pack()]
+// #[unpack()]
+struct ShadowedLength {
+    // #[pack(length=seed)]
+    // #[unpack(length=seed)]
+    bytes data;
+}
+
 contract Base {}
 
 // #[pack(contract="Base")]

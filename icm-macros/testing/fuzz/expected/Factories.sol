@@ -998,6 +998,64 @@ function fuzzFileLevel(uint256 seed) pure returns (FileLevel memory x, uint256 n
     }
 }
 
+uint256 constant seed = 3;
+
+// A constant length named like a parameter of the factory, which the factory steers clear of.
+// #[pack()]
+// #[unpack()]
+struct ShadowedLength {
+    // #[pack(length=seed)]
+    // #[unpack(length=seed)]
+    bytes data;
+}
+
+function packShadowedLength(ShadowedLength memory obj) pure returns (bytes memory) {
+    require(obj.data.length == (seed), "packShadowedLength: invalid data length");
+    return abi.encodePacked(abi.encodePacked(obj.data));
+}
+
+function unpackShadowedLength(bytes memory data) pure returns (uint256, ShadowedLength memory) {
+    /* solhint-disable no-inline-assembly */
+    /* solhint-disable var-name-mixedcase */
+    uint256 _initial_length;
+    assembly { _initial_length := mload(data) }
+    ShadowedLength memory result;
+
+    bytes memory data_;
+    {
+        uint256 length = seed;
+        require(length <= data.length, "unpackShadowedLength: data too short for data_");
+        data_ = new bytes(length);
+        assembly {
+            mcopy(add(data_, 32), add(data, 32), length)
+            let _data_orig_len := mload(data)
+            data := add(data, length)
+            mstore(data, sub(_data_orig_len, length))
+        }
+    }
+    result.data = data_;
+    uint256 _final_length;
+    assembly { _final_length := mload(data) }
+    return (_initial_length - _final_length, result);
+    /* solhint-enable no-inline-assembly */
+    /* solhint-enable var-name-mixedcase */
+}
+
+function fuzzShadowedLength(uint256 seed_) pure returns (ShadowedLength memory x, uint256 next) {
+    next = seed_;
+    {
+        bytes memory data0 = new bytes((seed));
+        for (uint256 index0; index0 < data0.length;) {
+            next = uint256(keccak256(abi.encode(next)));
+            data0[index0] = bytes1(uint8(next));
+            unchecked {
+                ++index0;
+            }
+        }
+        x.data = data0;
+    }
+}
+
 contract Base {
     function packInner(Inner memory obj) public pure returns (bytes memory) {
         return abi.encodePacked(abi.encodePacked(obj.value));
