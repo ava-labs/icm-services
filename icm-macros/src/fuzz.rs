@@ -154,7 +154,7 @@ pub fn derive_fuzz_with(
         )
         .map_err(foundry_compilers::error::SolcError::msg)?;
         let struct_trigger =
-            trigger_location(ctx, data, struct_def.source, struct_def.span, "#[pack");
+            trigger_location(ctx, struct_def.source, struct_def.span, "#[pack");
 
         let path = ctx
             .sources
@@ -172,7 +172,7 @@ pub fn derive_fuzz_with(
             let trigger = match part.fuzz_field {
                 Some(index) => {
                     let field = ctx.hir.variable(struct_def.fields[index]);
-                    trigger_location(ctx, data, field.source, field.span, "#[fuzz")
+                    trigger_location(ctx, field.source, field.span, "#[fuzz")
                 }
                 None => struct_trigger.clone(),
             };
@@ -196,7 +196,90 @@ pub fn derive_fuzz_with(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
+    use reforge::PreprocessingData;
+    use solar::sema::Gcx;
+
+    use crate::common::trigger_location;
     use crate::orchestrator::derive_all;
+
+    /// The `(line, column)` that [`trigger_location`] reported for the item each test looks at,
+    /// as `(label, location)`. A rule is a plain function pointer, so the only way to get them
+    /// out of one is a static.
+    static LOCATIONS: Mutex<Vec<(&'static str, Option<(usize, usize)>)>> = Mutex::new(Vec::new());
+
+    /// Runs the rules, so that earlier insertions have been made to the files, then locates the
+    /// annotations of two items that sit after them.
+    fn derive_and_locate(
+        ctx: &Gcx,
+        data: &mut PreprocessingData<'_>,
+    ) -> foundry_compilers::error::Result<()> {
+        derive_all(ctx, data)?;
+        let mut locations = LOCATIONS.lock().unwrap();
+        for id in ctx.hir.strukt_ids() {
+            let struct_def = ctx.hir.strukt(id);
+            let (label, source, span, annotation) = match struct_def.name.as_str() {
+                "HoldsOpaque" => ("struct", struct_def.source, struct_def.span, "#[pack"),
+                "WithCustom" => {
+                    let field = ctx.hir.variable(struct_def.fields[1]);
+                    ("field", field.source, field.span, "#[fuzz")
+                }
+                _ => continue,
+            };
+            let location = trigger_location(ctx, source, span, annotation)
+                .map(|location| (location.line, location.col));
+            locations.push((label, location));
+        }
+        Ok(())
+    }
+
+    /// The 1-based `(line, column)` of the first `pattern` found on or after line `from` of
+    /// `source`, counting in the original text.
+    fn find(source: &str, from: usize, pattern: &str) -> (usize, usize) {
+        source
+            .lines()
+            .enumerate()
+            .skip(from.saturating_sub(1))
+            .find_map(|(index, line)| line.find(pattern).map(|col| (index + 1, col + 1)))
+            .unwrap_or_else(|| panic!("`{pattern}` not found in the fixture"))
+    }
+
+    /// A trigger is located in the file as written, however much earlier macros have inserted
+    /// into it: the item's offset is in the original text.
+    #[test]
+    fn locates_triggers_in_the_original_source() {
+        let mismatched = "testing/fuzz/mismatched/locations";
+        let _ = std::fs::remove_dir_all(mismatched);
+        std::fs::create_dir_all(mismatched).expect("Failed to create mismatched dir");
+        LOCATIONS.lock().unwrap().clear();
+        reforge::testing::MacroTest::new()
+            .source("testing/fuzz/source")
+            .expected("testing/fuzz/expected")
+            .mismatches(mismatched)
+            .run(&[derive_and_locate])
+            .expect("Test suite failed");
+
+        let source = std::fs::read_to_string("testing/fuzz/source/Factories.sol").unwrap();
+        let (struct_line, _) = find(&source, 1, "struct HoldsOpaque {");
+        let pack = source
+            .lines()
+            .take(struct_line)
+            .enumerate()
+            .filter(|(_, line)| line.contains("#[pack"))
+            .last()
+            .map(|(index, line)| (index + 1, line.find("#[pack").unwrap() + 1))
+            .expect("the struct has a pack annotation");
+        let (with_custom, _) = find(&source, 1, "struct WithCustom {");
+        let field = find(&source, with_custom, "#[fuzz(method=\"fuzzReceipts\")]");
+
+        let mut locations = LOCATIONS.lock().unwrap().clone();
+        locations.sort();
+        assert_eq!(
+            locations,
+            vec![("field", Some(field)), ("struct", Some(pack))]
+        );
+    }
 
     #[test]
     fn matches_fixtures() {

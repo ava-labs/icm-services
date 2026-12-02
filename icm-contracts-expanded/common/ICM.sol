@@ -71,7 +71,7 @@ library ICM {
         /* solhint-enable var-name-mixedcase */
     }
 
-    function fuzzICMMessage(uint256 seed) internal pure returns (ICMMessage memory x, uint256 next) {
+    function fuzzSerializeICMMessage(uint256 seed) internal pure returns (ICMMessage memory x, uint256 next) {
         next = seed;
         {
             next = uint256(keccak256(abi.encode(next)));

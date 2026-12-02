@@ -135,7 +135,7 @@ pub fn derive_pack_with(
             struct_def.span,
         )
         .map_err(foundry_compilers::error::SolcError::msg)?;
-        let trigger = trigger_location(ctx, data, struct_def.source, struct_def.span, "#[pack");
+        let trigger = trigger_location(ctx, struct_def.source, struct_def.span, "#[pack");
 
         let type_name = qualified_type_name(
             ctx,
@@ -186,7 +186,7 @@ pub fn derive_pack_with(
             enum_def.span,
         )
         .map_err(foundry_compilers::error::SolcError::msg)?;
-        let trigger = trigger_location(ctx, data, enum_def.source, enum_def.span, "#[pack");
+        let trigger = trigger_location(ctx, enum_def.source, enum_def.span, "#[pack");
 
         let type_name =
             qualified_type_name(ctx, enum_def.name.as_str(), enum_def.contract, arg.contract);

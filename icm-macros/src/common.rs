@@ -5,7 +5,7 @@ pub(crate) use closure::parse_closure;
 pub use closure::{AssertDef, CaptureType};
 pub(crate) use comment::{annotation_text, split_args};
 
-use reforge::{MacroOriginalLocation, OriginalOffset, PreprocessingData};
+use reforge::{MacroOriginalLocation, OriginalOffset};
 use solar::ast::{ElementaryType, Span};
 use solar::sema::Gcx;
 use solar::sema::hir::{ContractId, ItemId, SourceId};
@@ -159,16 +159,18 @@ pub(crate) fn insertion_point(
 /// Locates the annotation that triggered generation, so that compiler errors raised inside the
 /// generated code can be attributed to it rather than to the expanded output. `annotation` is
 /// the text that opens it, such as `#[pack`.
+///
+/// The search and the line count use the file as it was before any macro ran, since the item's
+/// offset is in those terms. The text being expanded has had earlier insertions made to it.
 pub(crate) fn trigger_location(
     ctx: &Gcx,
-    data: &PreprocessingData<'_>,
     item_source: SourceId,
     item_span: Span,
     annotation: &str,
 ) -> Option<MacroOriginalLocation> {
     let source = ctx.sources.get(item_source)?;
     let path = source.file.name.as_real()?;
-    let content = data.input.get(path)?.content.as_str();
+    let content = source.file.src.as_str();
     let item_start = OriginalOffset::from_solar_pos(&source.file, item_span.lo())
         .ok()?
         .get();
