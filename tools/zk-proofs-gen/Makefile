@@ -65,7 +65,7 @@ gen-fixture-inputs:
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
 # Run the prover CLI. Pass subcommand and flags via ARGS, e.g.:
-#   make prove ARGS="prove-fixtures --out ../../../tests/testdata/zk-groth16-fixture.json"
+#   make prove ARGS="prove-fixtures --out ../../tests/testdata/zk-groth16-fixture.json"
 #   make prove ARGS="vkey"
 prove:
 	cargo run --release -p zk-valset-prover -- $(ARGS)

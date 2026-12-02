@@ -94,7 +94,7 @@ make fmt          # rustfmt (nightly, grouped imports) + taplo + cargo-sort
 make fmt-check    # CI-style check, no changes
 make clippy       # lints with -D warnings
 make test         # unit + integration + doc tests
-make prove ARGS="prove-fixtures --out ../../../tests/testdata/zk-groth16-fixture.json"
+make prove ARGS="prove-fixtures --out ../../tests/testdata/zk-groth16-fixture.json"
 make gen-fixture-inputs   # regenerate SIGNED_DATA_HEX / ATTESTATION_HEX
 ```
 
@@ -104,10 +104,10 @@ Generate the Groth16 proof once and write the JSON fixture the Go e2e and forge 
 
 ```bash
 SP1_PROVER=cpu cargo run --release -p zk-valset-prover -- prove-fixtures \
-  --out ../../../tests/testdata/zk-groth16-fixture.json
+  --out ../../tests/testdata/zk-groth16-fixture.json
 ```
 
-The `--out` path is relative to the current directory; from `scripts/tools/zk-proofs-gen`
+The `--out` path is relative to the current directory; from `tools/zk-proofs-gen`
 that resolves to `icm-services/tests/testdata/`. The fixture contains:
 
 ```json

@@ -23,7 +23,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-FIXTURE_DIR="$SCRIPT_DIR/tools/fixture-gen"
+FIXTURE_DIR="$ROOT_DIR/tools/fixture-gen"
 TESTDATA="$ROOT_DIR/tests/testdata/nightly"
 mkdir -p "$TESTDATA"
 

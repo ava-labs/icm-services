@@ -10,7 +10,7 @@ on:
     # Building the foundry tree is expensive, so skip it for changes that cannot
     # affect the macros (Go-only relayer work, for example).
     paths:
-      - 'icm-macros/**'
+      - 'tools/icm-macros/**'
       - 'scripts/build_reforge.sh'
       - 'scripts/install_foundry.sh'
       - 'foundry.toml'
@@ -48,16 +48,16 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            icm-macros/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('icm-macros/Cargo.lock', 'icm-macros/Cargo.toml', 'icm-macros/src/**') }}
+            tools/icm-macros/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('tools/icm-macros/Cargo.lock', 'tools/icm-macros/Cargo.toml', 'tools/icm-macros/src/**') }}
           restore-keys: ${{ runner.os }}-cargo-
 
       - name: Format
-        working-directory: icm-macros
+        working-directory: tools/icm-macros
         run: cargo fmt --check
 
       - name: Clippy
-        working-directory: icm-macros
+        working-directory: tools/icm-macros
         run: cargo clippy -- -D warnings
 
   icm-macros-test:
@@ -83,16 +83,16 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            icm-macros/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('icm-macros/Cargo.lock', 'icm-macros/Cargo.toml', 'icm-macros/src/**') }}
+            tools/icm-macros/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('tools/icm-macros/Cargo.lock', 'tools/icm-macros/Cargo.toml', 'tools/icm-macros/src/**') }}
           restore-keys: ${{ runner.os }}-cargo-
 
       - name: Build
-        working-directory: icm-macros
+        working-directory: tools/icm-macros
         run: cargo build
 
       - name: Test
-        working-directory: icm-macros
+        working-directory: tools/icm-macros
         run: cargo test
 
       - name: Install solc
@@ -126,7 +126,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.local/bin/reforge
-          key: ${{ runner.os }}-reforge-${{ hashFiles('icm-macros/Cargo.lock', 'icm-macros/Cargo.toml', 'icm-macros/src/**') }}
+          key: ${{ runner.os }}-reforge-${{ hashFiles('tools/icm-macros/Cargo.lock', 'tools/icm-macros/Cargo.toml', 'tools/icm-macros/src/**') }}
 
       - name: Cache Cargo (icm-macros)
         if: steps.cache-reforge.outputs.cache-hit != 'true'
@@ -135,8 +135,8 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            icm-macros/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('icm-macros/Cargo.lock', 'icm-macros/Cargo.toml', 'icm-macros/src/**') }}
+            tools/icm-macros/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('tools/icm-macros/Cargo.lock', 'tools/icm-macros/Cargo.toml', 'tools/icm-macros/src/**') }}
           restore-keys: ${{ runner.os }}-cargo-
 
       - name: Build reforge

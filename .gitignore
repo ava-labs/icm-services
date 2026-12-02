@@ -24,8 +24,6 @@ out/
 cache/
 target/
 bin/
-*/Cargo.lock
-!icm-macros/Cargo.lock
 
 # Binaries
 icm-contracts/cmd/teleporter-cli/teleporter-cli
@@ -44,7 +42,7 @@ icm-contracts/UniversalTeleporterDeployerAddress.txt
 icm-contracts/UniversalTeleporterMessengerContractAddress.txt
 
 # icm-macros
-icm-macros/testing/**/mismatched/
+tools/icm-macros/testing/**/mismatched/
 
 # debug artifacts
 *.debug.txt
