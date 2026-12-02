@@ -153,8 +153,7 @@ pub fn derive_fuzz_with(
             struct_def.span,
         )
         .map_err(foundry_compilers::error::SolcError::msg)?;
-        let struct_trigger =
-            trigger_location(ctx, struct_def.source, struct_def.span, "#[pack");
+        let struct_trigger = trigger_location(ctx, struct_def.source, struct_def.span, "#[pack");
 
         let path = ctx
             .sources
@@ -207,7 +206,10 @@ mod tests {
     /// The `(line, column)` that [`trigger_location`] reported for the item each test looks at,
     /// as `(label, location)`. A rule is a plain function pointer, so the only way to get them
     /// out of one is a static.
-    static LOCATIONS: Mutex<Vec<(&'static str, Option<(usize, usize)>)>> = Mutex::new(Vec::new());
+    static LOCATIONS: Mutex<Vec<Located>> = Mutex::new(Vec::new());
+
+    /// An item's label and the `(line, column)` of its trigger, if one was found.
+    type Located = (&'static str, Option<(usize, usize)>);
 
     /// Runs the rules, so that earlier insertions have been made to the files, then locates the
     /// annotations of two items that sit after them.
