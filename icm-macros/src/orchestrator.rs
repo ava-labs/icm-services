@@ -179,6 +179,8 @@ impl MacroKey<Original> {
     }
 
     /// The same item's key once the edits recorded in `data` so far are accounted for.
+    // Only the tests point into the expanded text so far.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn expand(
         self,
         ctx: &Gcx,
@@ -263,6 +265,8 @@ impl PackState<Original> {
     ///
     /// Errors if a source has no real path, or if two items end up with the same expanded key.
     /// The rules only insert text, which keeps distinct offsets distinct.
+    // Only the tests point into the expanded text so far.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn into_expanded(
         self,
         ctx: &Gcx,
@@ -288,19 +292,18 @@ impl<T: OffsetType + Ord> PackState<T> {
 }
 
 /// Runs every rule, in the order below, and a rule may read what the ones above it recorded.
-/// Returns what they recorded, keyed to the expanded text.
+/// Returns what they recorded, keyed to the original source. A caller that needs to point into the
+/// expanded text converts it with [`PackState::into_expanded`].
 fn run_rules(
     ctx: &Gcx,
     data: &mut PreprocessingData<'_>,
-) -> foundry_compilers::error::Result<PackState<Expanded>> {
+) -> foundry_compilers::error::Result<PackState> {
     let mut state = PackState::default();
     derive_pack_with(ctx, data, &mut state)?;
     derive_unpack_with(ctx, data, &mut state)?;
     record_fuzz_annotations(ctx, data, &mut state)?;
     derive_fuzz_with(ctx, data, &state)?;
-    state
-        .into_expanded(ctx, data)
-        .map_err(foundry_compilers::error::SolcError::msg)
+    Ok(state)
 }
 
 /// The single registered macro rule.
@@ -324,7 +327,9 @@ mod tests {
         ctx: &Gcx,
         data: &mut PreprocessingData<'_>,
     ) -> foundry_compilers::error::Result<()> {
-        let state = run_rules(ctx, data)?;
+        let state = run_rules(ctx, data)?
+            .into_expanded(ctx, data)
+            .map_err(foundry_compilers::error::SolcError::msg)?;
 
         let describe = |direction: &str, generated: &Option<GeneratedFn>| {
             generated.as_ref().map(|g| {
