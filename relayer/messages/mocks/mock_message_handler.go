@@ -14,7 +14,7 @@ import (
 
 	ids "github.com/ava-labs/avalanchego/ids"
 	logging "github.com/ava-labs/avalanchego/utils/logging"
-	messages "github.com/ava-labs/icm-services/messages"
+	messages "github.com/ava-labs/icm-services/relayer/messages"
 	aggregator "github.com/ava-labs/icm-services/signature-aggregator/aggregator"
 	vms "github.com/ava-labs/icm-services/vms"
 	evm "github.com/ava-labs/icm-services/vms/evm"
