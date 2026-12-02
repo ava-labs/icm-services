@@ -900,6 +900,102 @@ library Wire {
     }
 }
 
+library Kinds {
+    enum Kind {
+        A,
+        B,
+        C
+    }
+}
+
+function packKind(Kinds.Kind kind) pure returns (bytes memory) {
+    return abi.encodePacked(kind);
+}
+
+function unpackKind(bytes memory data) pure returns (uint256, Kinds.Kind) {
+    return (1, Kinds.Kind(uint8(data[0])));
+}
+
+function packKinds(Kinds.Kind[] memory kinds) pure returns (bytes memory) {
+    return abi.encodePacked(kinds.length);
+}
+
+function unpackKinds(bytes memory data) pure returns (uint256, Kinds.Kind[] memory) {
+    return (data.length, new Kinds.Kind[](0));
+}
+
+// Types declared in a library are named by it from a factory at file level.
+// #[pack()]
+// #[unpack()]
+struct FileLevel {
+    // #[pack(method="packKind")]
+    // #[unpack(method="unpackKind")]
+    Kinds.Kind kind;
+    // #[pack(method="packKinds")]
+    // #[unpack(method="unpackKinds")]
+    Kinds.Kind[] kinds;
+}
+
+function packFileLevel(FileLevel memory obj) pure returns (bytes memory) {
+    return abi.encodePacked(packKind(obj.kind), packKinds(obj.kinds));
+}
+
+function unpackFileLevel(bytes memory data) pure returns (uint256, FileLevel memory) {
+    /* solhint-disable no-inline-assembly */
+    /* solhint-disable var-name-mixedcase */
+    uint256 _initial_length;
+    assembly { _initial_length := mload(data) }
+    FileLevel memory result;
+
+    Kinds.Kind kind;
+    {
+        uint256 _len_before;
+        assembly { _len_before := mload(data) }
+        uint256 read;
+        (read, kind) = unpackKind(data);
+        assembly {
+            data := add(data, read)
+            mstore(data, sub(_len_before, read))
+        }
+    }
+    result.kind = kind;
+    Kinds.Kind[] memory kinds;
+    {
+        uint256 _len_before;
+        assembly { _len_before := mload(data) }
+        uint256 read;
+        (read, kinds) = unpackKinds(data);
+        assembly {
+            data := add(data, read)
+            mstore(data, sub(_len_before, read))
+        }
+    }
+    result.kinds = kinds;
+    uint256 _final_length;
+    assembly { _final_length := mload(data) }
+    return (_initial_length - _final_length, result);
+    /* solhint-enable no-inline-assembly */
+    /* solhint-enable var-name-mixedcase */
+}
+
+function fuzzFileLevel(uint256 seed) pure returns (FileLevel memory x, uint256 next) {
+    next = seed;
+    next = uint256(keccak256(abi.encode(next)));
+    x.kind = Kinds.Kind(uint8(next % 3));
+    {
+        next = uint256(keccak256(abi.encode(next)));
+        Kinds.Kind[] memory items0 = new Kinds.Kind[](next % 41);
+        for (uint256 index0; index0 < items0.length;) {
+            next = uint256(keccak256(abi.encode(next)));
+            items0[index0] = Kinds.Kind(uint8(next % 3));
+            unchecked {
+                ++index0;
+            }
+        }
+        x.kinds = items0;
+    }
+}
+
 contract Base {
     function packInner(Inner memory obj) public pure returns (bytes memory) {
         return abi.encodePacked(abi.encodePacked(obj.value));

@@ -186,7 +186,8 @@ pub(crate) fn trigger_location(
 }
 
 /// The name to use for `type_name` from inside `target_contract`: qualified with the item's own
-/// contract when the two differ.
+/// contract when the two differ. A `target_contract` of `None` means no `contract=` override, so
+/// the code goes beside the item and nothing is qualified.
 pub(crate) fn qualified_type_name(
     ctx: &Gcx,
     type_name: &str,
@@ -195,6 +196,23 @@ pub(crate) fn qualified_type_name(
 ) -> String {
     match (item_contract, target_contract) {
         (Some(item), Some(target)) if item != target => {
+            format!("{}.{}", ctx.hir.contract(item).name, type_name)
+        }
+        _ => type_name.to_string(),
+    }
+}
+
+/// The name to use for `type_name` from code emitted into `placed_in`, where `None` is file
+/// level: qualified with the item's own contract unless that is `placed_in`. An item declared at
+/// file level needs no qualifying anywhere.
+pub(crate) fn qualified_type_name_at(
+    ctx: &Gcx,
+    type_name: &str,
+    item_contract: Option<ContractId>,
+    placed_in: Option<ContractId>,
+) -> String {
+    match item_contract {
+        Some(item) if Some(item) != placed_in => {
             format!("{}.{}", ctx.hir.contract(item).name, type_name)
         }
         _ => type_name.to_string(),

@@ -8,7 +8,10 @@ use solar::ast::{ElementaryType, StateMutability};
 use solar::sema::Gcx;
 use solar::sema::hir::{ContractId, Enum, ExprKind, ItemId, Struct, TypeKind};
 
-use crate::common::{AssertDef, CaptureType, LengthSpec, custom_type_name, elementary_type_name};
+use crate::common::{
+    AssertDef, CaptureType, LengthSpec, custom_type_name, elementary_type_name,
+    qualified_type_name_at,
+};
 use crate::unpack::hooks::UnpackArgs;
 
 /// Generates the code to unpack an elementary Solidity type from the front of `data`.
@@ -555,22 +558,6 @@ fn inline_unpack(
     })
 }
 
-/// Qualifies `name` with its owning contract's name when that contract differs from
-/// `target_contract`. Returns the bare name when no qualification is needed.
-fn qualify_type_name(
-    ctx: &Gcx,
-    name: &str,
-    item_contract: Option<ContractId>,
-    target_contract: Option<ContractId>,
-) -> String {
-    match item_contract {
-        Some(c) if Some(c) != target_contract => {
-            format!("{}.{}", ctx.hir.contract(c).name, name)
-        }
-        _ => name.to_string(),
-    }
-}
-
 /// Returns the Solidity type name for a HIR type kind, qualifying cross-contract custom types
 /// relative to `target_contract`.
 fn get_type_name(
@@ -597,15 +584,15 @@ fn get_type_name(
         }
         TypeKind::Custom(ItemId::Struct(id)) => {
             let s = ctx.hir.strukt(*id);
-            qualify_type_name(ctx, s.name.as_str(), s.contract, target_contract)
+            qualified_type_name_at(ctx, s.name.as_str(), s.contract, target_contract)
         }
         TypeKind::Custom(ItemId::Enum(id)) => {
             let e = ctx.hir.enumm(*id);
-            qualify_type_name(ctx, e.name.as_str(), e.contract, target_contract)
+            qualified_type_name_at(ctx, e.name.as_str(), e.contract, target_contract)
         }
         TypeKind::Custom(ItemId::Udvt(id)) => {
             let u = ctx.hir.udvt(*id);
-            qualify_type_name(ctx, u.name.as_str(), u.contract, target_contract)
+            qualified_type_name_at(ctx, u.name.as_str(), u.contract, target_contract)
         }
         TypeKind::Custom(_) => unreachable!("unexpected ItemId in custom type position"),
         TypeKind::Mapping(m) => {

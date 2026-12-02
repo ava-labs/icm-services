@@ -130,6 +130,43 @@ library Wire {
     }
 }
 
+library Kinds {
+    enum Kind {
+        A,
+        B,
+        C
+    }
+
+}
+
+function packKind(Kinds.Kind kind) pure returns (bytes memory) {
+    return abi.encodePacked(kind);
+}
+
+function unpackKind(bytes memory data) pure returns (uint256, Kinds.Kind) {
+    return (1, Kinds.Kind(uint8(data[0])));
+}
+
+function packKinds(Kinds.Kind[] memory kinds) pure returns (bytes memory) {
+    return abi.encodePacked(kinds.length);
+}
+
+function unpackKinds(bytes memory data) pure returns (uint256, Kinds.Kind[] memory) {
+    return (data.length, new Kinds.Kind[](0));
+}
+
+// Types declared in a library are named by it from a factory at file level.
+// #[pack()]
+// #[unpack()]
+struct FileLevel {
+    // #[pack(method="packKind")]
+    // #[unpack(method="unpackKind")]
+    Kinds.Kind kind;
+    // #[pack(method="packKinds")]
+    // #[unpack(method="unpackKinds")]
+    Kinds.Kind[] kinds;
+}
+
 contract Base {}
 
 // #[pack(contract="Base")]

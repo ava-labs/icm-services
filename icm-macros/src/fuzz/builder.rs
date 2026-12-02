@@ -15,7 +15,7 @@ use solar::sema::Gcx;
 use solar::sema::hir::{ContractId, ItemId, Struct, StructId, Type, TypeKind};
 
 use crate::common::{
-    LengthSpec, LengthType, custom_type_name, elementary_type_name, qualified_type_name,
+    LengthSpec, LengthType, custom_type_name, elementary_type_name, qualified_type_name_at,
 };
 use crate::orchestrator::ItemRecord;
 
@@ -211,7 +211,7 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
         let factories = Self::build_factories(ctx, struct_def, record)?;
 
         // The factory's own names must not shadow an identifier its code refers to.
-        let type_name = qualified_type_name(
+        let type_name = qualified_type_name_at(
             ctx,
             struct_def.name.as_str(),
             struct_def.contract,
@@ -255,7 +255,7 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
     pub fn parts(&self) -> Vec<Part> {
         let pack = self.record.pack.as_ref().expect("a factory follows a pack");
         let fn_name = fuzz_fn_name(&pack.fn_name);
-        let type_name = qualified_type_name(
+        let type_name = qualified_type_name_at(
             self.ctx,
             self.struct_def.name.as_str(),
             self.struct_def.contract,
@@ -357,7 +357,7 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
             ItemId::Enum(id) => ctx.hir.enumm(id).contract,
             _ => None,
         };
-        qualified_type_name(ctx, &custom_type_name(ctx, id), contract, placed_in)
+        qualified_type_name_at(ctx, &custom_type_name(ctx, id), contract, placed_in)
     }
 
     /// The statements that build the fields of the struct, a piece for each field that is built.
