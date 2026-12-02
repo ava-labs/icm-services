@@ -21,7 +21,7 @@ osxcross/
 
 # Forge output files
 out/
-cache/
+forge-cache/
 target/
 bin/
 */Cargo.lock

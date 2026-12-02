@@ -13,8 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// testdataFixturePath is the Ethereum mainnet generated test fixture in icm-services/testdata/.
-const testdataFixturePath = "testdata/ethereum_fixture.json"
+// testdataFixturePath is the Ethereum mainnet generated test fixture in icm-services/tests/testdata/,
+// shared with the ethereum-icm-verification e2e suite.
+const testdataFixturePath = "../../../tests/testdata/ethereum_fixture.json"
 
 // executionFixture mirrors the executionProof field of the fixture object
 // from the fixture generation script tool.
