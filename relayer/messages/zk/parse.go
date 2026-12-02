@@ -11,8 +11,8 @@ import (
 
 	teleportermessengerv2 "github.com/ava-labs/icm-services/abi-bindings/go/TeleporterMessengerV2"
 	zkadapter "github.com/ava-labs/icm-services/abi-bindings/go/verifiers/ethereum/ZKAdapter"
-	"github.com/ava-labs/icm-services/messages"
-	"github.com/ava-labs/icm-services/messages/zk/proofs"
+	"github.com/ava-labs/icm-services/relayer/messages"
+	"github.com/ava-labs/icm-services/relayer/messages/zk/proofs"
 	"github.com/ava-labs/icm-services/vms/evm"
 	"github.com/ava-labs/libevm/accounts/abi"
 	"github.com/ava-labs/libevm/common"

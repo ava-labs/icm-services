@@ -13,7 +13,7 @@ import (
 	"github.com/ava-labs/avalanchego/vms/evm/predicate"
 	"github.com/ava-labs/avalanchego/vms/platformvm/warp"
 	gasUtils "github.com/ava-labs/icm-services/icm-contracts/utils/gas-utils"
-	"github.com/ava-labs/icm-services/messages"
+	"github.com/ava-labs/icm-services/relayer/messages"
 	"github.com/ava-labs/icm-services/utils"
 	ethereum "github.com/ava-labs/libevm"
 	"github.com/ava-labs/libevm/common"

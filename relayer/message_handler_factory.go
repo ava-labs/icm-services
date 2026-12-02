@@ -7,13 +7,13 @@ import (
 	"fmt"
 
 	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/icm-services/messages"
-	offchainregistry "github.com/ava-labs/icm-services/messages/off-chain-registry"
-	"github.com/ava-labs/icm-services/messages/teleporter"
-	teleporterv2 "github.com/ava-labs/icm-services/messages/teleporterv2"
-	"github.com/ava-labs/icm-services/messages/zk"
 	"github.com/ava-labs/icm-services/peers/clients"
 	"github.com/ava-labs/icm-services/relayer/config"
+	"github.com/ava-labs/icm-services/relayer/messages"
+	offchainregistry "github.com/ava-labs/icm-services/relayer/messages/off-chain-registry"
+	"github.com/ava-labs/icm-services/relayer/messages/teleporter"
+	teleporterv2 "github.com/ava-labs/icm-services/relayer/messages/teleporterv2"
+	"github.com/ava-labs/icm-services/relayer/messages/zk"
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/ethclient"
 )

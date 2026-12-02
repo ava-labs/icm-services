@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ava-labs/icm-services/messages/zk/proofs/beacon"
+	"github.com/ava-labs/icm-services/relayer/messages/zk/proofs/beacon"
 	"github.com/ava-labs/libevm/common"
 	"github.com/stretchr/testify/require"
 )

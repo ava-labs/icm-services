@@ -12,7 +12,7 @@ package mocks
 import (
 	reflect "reflect"
 
-	database "github.com/ava-labs/icm-services/database"
+	database "github.com/ava-labs/icm-services/relayer/database"
 	common "github.com/ava-labs/libevm/common"
 	gomock "go.uber.org/mock/gomock"
 )

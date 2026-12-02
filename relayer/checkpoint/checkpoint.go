@@ -10,7 +10,7 @@ import (
 	"sync"
 
 	"github.com/ava-labs/avalanchego/utils/logging"
-	"github.com/ava-labs/icm-services/database"
+	"github.com/ava-labs/icm-services/relayer/database"
 	"go.uber.org/zap"
 )
 
