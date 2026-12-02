@@ -189,16 +189,16 @@ impl Names {
     }
 }
 
-/// Builds the factory for one struct.
+/// Plans the factory for one struct: how each field is built, and what the code refers to. The
+/// text is written by [`Emitter::parts`], once the names of every factory are known.
 pub struct Emitter<'a, 'hir> {
     ctx: &'a Gcx<'hir>,
     struct_def: &'a Struct<'hir>,
     record: &'a ItemRecord,
     placed_in: Option<ContractId>,
-    /// The names of the factories of the structs this one may call.
-    fn_names: &'a FactoryNames,
     factories: Vec<FieldFactory>,
-    names: Names,
+    /// The identifiers the factory's code refers to, other than the factories it calls.
+    used: HashSet<String>,
 }
 
 /// The name to call the factory of struct `id` by from code emitted into `placed_in`: qualified
@@ -232,7 +232,6 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
         struct_def: &'a Struct<'hir>,
         record: &'a ItemRecord,
         placed_in: Option<ContractId>,
-        fn_names: &'a FactoryNames,
     ) -> Result<Self, String> {
         let factories = Self::build_factories(ctx, struct_def, record)?;
 
@@ -252,7 +251,7 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
                 }
                 FieldFactory::Generated(_) => {
                     let ty = &ctx.hir.variable(field_id).ty;
-                    Self::referenced_names(ctx, ty, placed_in, fn_names, &mut used);
+                    Self::referenced_names(ctx, ty, placed_in, &mut used);
                     // A constant length is emitted as written, so what it names is referred to.
                     if let Some(LengthSpec::Constant(expr)) = record.field_length(index) {
                         used.extend(identifiers(expr).map(str::to_string));
@@ -266,9 +265,8 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
             struct_def,
             record,
             placed_in,
-            fn_names,
             factories,
-            names: Names::avoiding(used),
+            used,
         })
     }
 
@@ -282,38 +280,10 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
     /// An error in generated code is reported against the annotation that its insertion is
     /// attributed to. The call to a hand-written function is its own piece, so that a missing
     /// function is reported against the `#[fuzz(method = ...)]` that names it.
-    pub fn parts(&self) -> Vec<Part> {
-        let pack = self.record.pack.as_ref().expect("a factory follows a pack");
-        let fn_name = fuzz_fn_name(&pack.fn_name);
-        let type_name = qualified_type_name_at(
-            self.ctx,
-            self.struct_def.name.as_str(),
-            self.struct_def.contract,
-            self.placed_in,
-        );
-        let vis = if self.placed_in.is_some() {
-            "internal "
-        } else {
-            ""
-        };
-        let Names {
-            value, seed, next, ..
-        } = &self.names;
-        let header = format!(
-            "function {fn_name}(uint256 {seed}) {vis}pure returns ({type_name} memory {value}, \
-             uint256 {next}) {{\n    {next} = {seed};"
-        );
-
-        let mut parts = vec![Part {
-            text: header,
-            fuzz_field: None,
-        }];
-        parts.extend(self.fields());
-        parts.push(Part {
-            text: "\n}".to_string(),
-            fuzz_field: None,
-        });
-        parts
+    ///
+    /// `fn_names` has the factory of every struct, for the calls this one makes to them.
+    pub fn parts(&self, fn_names: &FactoryNames) -> Vec<Part> {
+        Writer::new(self, fn_names).parts()
     }
 
     /// Decides how each field of `struct_def` is built, or describes the field that cannot be.
@@ -357,23 +327,17 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
         Ok(factories)
     }
 
-    /// Adds to `names` the functions and types that code building a value of type `ty` refers to.
+    /// Adds to `names` the types that code building a value of type `ty` refers to.
     fn referenced_names(
         ctx: &Gcx,
         ty: &Type<'_>,
         placed_in: Option<ContractId>,
-        fn_names: &FactoryNames,
         names: &mut HashSet<String>,
     ) {
         match ty.kind {
-            TypeKind::Array(arr) => {
-                Self::referenced_names(ctx, &arr.element, placed_in, fn_names, names)
-            }
+            TypeKind::Array(arr) => Self::referenced_names(ctx, &arr.element, placed_in, names),
             TypeKind::Custom(id @ (ItemId::Struct(_) | ItemId::Enum(_))) => {
                 names.insert(root(&Self::custom_name(ctx, id, placed_in)).to_string());
-                if let ItemId::Struct(id) = id {
-                    names.insert(root(&callee_name(ctx, fn_names, id, placed_in)).to_string());
-                }
             }
             _ => {}
         }
@@ -389,12 +353,84 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
         };
         qualified_type_name_at(ctx, &custom_type_name(ctx, id), contract, placed_in)
     }
+}
+
+/// Writes the text of one factory, once the names of every factory are known.
+struct Writer<'e, 'a, 'hir> {
+    ctx: &'a Gcx<'hir>,
+    struct_def: &'a Struct<'hir>,
+    record: &'a ItemRecord,
+    placed_in: Option<ContractId>,
+    factories: &'e [FieldFactory],
+    /// The names of the factories of every struct, for the calls this one makes.
+    fn_names: &'e FactoryNames,
+    names: Names,
+}
+
+impl<'e, 'a, 'hir> Writer<'e, 'a, 'hir> {
+    /// A writer for `emitter`. The names it declares for itself avoid everything that the code
+    /// refers to, which includes the factories it calls.
+    fn new(emitter: &'e Emitter<'a, 'hir>, fn_names: &'e FactoryNames) -> Self {
+        let mut used = emitter.used.clone();
+        for factory in &emitter.factories {
+            if let FieldFactory::Generated(structs) = factory {
+                for &id in structs {
+                    let callee = callee_name(emitter.ctx, fn_names, id, emitter.placed_in);
+                    used.insert(root(&callee).to_string());
+                }
+            }
+        }
+        Self {
+            ctx: emitter.ctx,
+            struct_def: emitter.struct_def,
+            record: emitter.record,
+            placed_in: emitter.placed_in,
+            factories: &emitter.factories,
+            fn_names,
+            names: Names::avoiding(used),
+        }
+    }
+
+    /// The factory function, in the pieces that are inserted one after the other.
+    fn parts(&self) -> Vec<Part> {
+        let pack = self.record.pack.as_ref().expect("a factory follows a pack");
+        let fn_name = fuzz_fn_name(&pack.fn_name);
+        let type_name = qualified_type_name_at(
+            self.ctx,
+            self.struct_def.name.as_str(),
+            self.struct_def.contract,
+            self.placed_in,
+        );
+        let vis = if self.placed_in.is_some() {
+            "internal "
+        } else {
+            ""
+        };
+        let Names {
+            value, seed, next, ..
+        } = &self.names;
+        let header = format!(
+            "function {fn_name}(uint256 {seed}) {vis}pure returns ({type_name} memory {value}, \
+             uint256 {next}) {{\n    {next} = {seed};"
+        );
+
+        let mut parts = vec![Part {
+            text: header,
+            fuzz_field: None,
+        }];
+        parts.extend(self.fields());
+        parts.push(Part {
+            text: "\n}".to_string(),
+            fuzz_field: None,
+        });
+        parts
+    }
 
     /// The statements that build the fields of the struct, a piece for each field that is built.
     fn fields(&self) -> Vec<Part> {
         let Names { value, next, .. } = &self.names;
         let mut parts = Vec::new();
-        let fields = self.struct_def.fields.iter().zip(&self.factories);
+        let fields = self.struct_def.fields.iter().zip(self.factories);
         for (index, (&field_id, factory)) in fields.enumerate() {
             let field = self.ctx.hir.variable(field_id);
             let name = field.name.as_ref().expect("struct fields are named");
@@ -446,7 +482,7 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
                 out.push_str(&format!("\n    ({target}, {next}) = {name}({next});"));
             }
             TypeKind::Custom(id @ ItemId::Enum(enum_id)) => {
-                let name = Self::custom_name(self.ctx, id, self.placed_in);
+                let name = Emitter::custom_name(self.ctx, id, self.placed_in);
                 let variants = self.ctx.hir.enumm(enum_id).variants.len();
                 let step = self.names.step();
                 out.push_str(&format!(
@@ -555,7 +591,7 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
         match ty.kind {
             TypeKind::Elementary(e) => elementary_type_name(e),
             TypeKind::Array(arr) => format!("{}[]", self.type_name(&arr.element)),
-            TypeKind::Custom(id) => Self::custom_name(self.ctx, id, self.placed_in),
+            TypeKind::Custom(id) => Emitter::custom_name(self.ctx, id, self.placed_in),
             _ => unreachable!("the caller checked that the type is supported"),
         }
     }

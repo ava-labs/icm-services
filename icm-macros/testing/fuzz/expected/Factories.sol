@@ -1056,6 +1056,9 @@ function fuzzShadowedLength(uint256 seed_) pure returns (ShadowedLength memory x
     }
 }
 
+// A struct whose nested struct has its factory in another contract calls it by that contract's
+// name. This only builds where the contract inherits the other, as the pack function's own call
+// does. The struct is declared before the one it calls, whose name has to be known by then.
 contract Base {
     function packInner(Inner memory obj) public pure returns (bytes memory) {
         return abi.encodePacked(abi.encodePacked(obj.value));
@@ -1092,15 +1095,6 @@ contract Base {
     }
 }
 
-// #[pack(contract="Base")]
-// #[unpack(contract="Base")]
-struct Inner {
-    uint64 value;
-}
-
-// A struct whose nested struct has its factory in another contract calls it by that contract's
-// name. This only builds where the contract inherits the other, as the pack function's own call
-// does.
 contract Derived is Base {
     // #[pack()]
     // #[unpack()]
@@ -1142,6 +1136,12 @@ contract Derived is Base {
         next = seed;
         (x.inner, next) = Base.fuzzInner(next);
     }
+}
+
+// #[pack(contract="Base")]
+// #[unpack(contract="Base")]
+struct Inner {
+    uint64 value;
 }
 
 // Two structs of the same name, packed into one library under different names. Their factories

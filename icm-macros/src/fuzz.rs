@@ -31,13 +31,13 @@ use std::collections::HashSet;
 
 use reforge::PreprocessingData;
 use solar::sema::Gcx;
+use solar::sema::hir::{ContractId, StructId};
 
 use builder::{Call, Emitter, FactoryName, FactoryNames, fuzz_fn_name};
+pub use hooks::FieldArgs;
 
 use crate::common::{insertion_point, trigger_location};
 use crate::orchestrator::{MacroKey, PackState};
-
-pub use hooks::FieldArgs;
 
 /// Reads the `#[fuzz(...)]` annotations of every struct and its fields and records them in
 /// `state`. A struct that carries none is not recorded.
@@ -74,23 +74,9 @@ pub fn derive_fuzz_with(
     state: &PackState,
 ) -> foundry_compilers::error::Result<()> {
     // Factories are named after the pack function of their struct, so that a `name` override on
-    // `#[pack]` keeps them apart too.
+    // `#[pack]` keeps them apart too. A factory calls the ones of the structs it contains, so
+    // every name has to be known before any emitter is built.
     let mut fn_names = FactoryNames::new();
-    for id in ctx.hir.strukt_ids() {
-        let struct_def = ctx.hir.strukt(id);
-        let key = MacroKey::from_span(ctx, struct_def.source, struct_def.span)
-            .map_err(foundry_compilers::error::SolcError::msg)?;
-        if let Some(pack) = state.get(key).and_then(|record| record.pack.as_ref()) {
-            fn_names.insert(
-                id,
-                FactoryName {
-                    name: fuzz_fn_name(&pack.fn_name),
-                    placed_in: pack.contract,
-                },
-            );
-        }
-    }
-
     let mut candidates = Vec::new();
     for id in ctx.hir.strukt_ids() {
         let struct_def = ctx.hir.strukt(id);
@@ -99,39 +85,47 @@ pub fn derive_fuzz_with(
         let Some(record) = state.get(key) else {
             continue;
         };
-        let (Some(pack), Some(_)) = (&record.pack, &record.unpack) else {
+        let Some(pack) = &record.pack else {
             continue;
         };
+        fn_names.insert(
+            id,
+            FactoryName {
+                name: fuzz_fn_name(&pack.fn_name),
+                placed_in: pack.contract,
+            },
+        );
+        if record.unpack.is_none() {
+            continue;
+        }
         // An explicit opt-out is not reported: structs that contain this one have to say how to
         // build it instead, and are reported if they do not.
         if record.fuzz_ignored {
             continue;
         }
-        match Emitter::new(ctx, struct_def, record, pack.contract, &fn_names) {
+        match Emitter::new(ctx, struct_def, record, pack.contract) {
             Ok(emitter) => candidates.push((id, pack.contract, emitter)),
             Err(reason) => warn_skipped(struct_def.name, &reason),
         }
     }
 
-    // Start from nothing and keep adding the structs whose calls all go to structs already added,
-    // until nothing changes. A struct that contains itself is therefore never added.
-    let mut buildable = HashSet::new();
-    loop {
-        let before = buildable.len();
-        for (id, _, emitter) in &candidates {
-            let ready = emitter.recursive_calls().all(|call| match call {
-                Call::Generated(dep) => buildable.contains(&dep),
-                Call::Custom => true,
-            });
-            if ready {
-                buildable.insert(*id);
-            }
-        }
-        if buildable.len() == before {
-            break;
-        }
-    }
+    let buildable = buildable_types(&candidates);
+    emit_factories(ctx, data, candidates, &buildable, &fn_names)
+}
 
+/// A struct that may get a factory: its id, the contract the factory is placed in, and the
+/// emitter that builds it.
+type Candidate<'a, 'hir> = (StructId, Option<ContractId>, Emitter<'a, 'hir>);
+
+/// Inserts the factory of every candidate in `buildable`, and reports on stderr the ones that are
+/// not, with the struct that is in their way.
+fn emit_factories(
+    ctx: &Gcx,
+    data: &mut PreprocessingData<'_>,
+    candidates: Vec<Candidate<'_, '_>>,
+    buildable: &HashSet<StructId>,
+    fn_names: &FactoryNames,
+) -> foundry_compilers::error::Result<()> {
     for (id, placed_in, emitter) in candidates {
         let struct_def = ctx.hir.strukt(id);
         if !buildable.contains(&id) {
@@ -165,7 +159,7 @@ pub fn derive_fuzz_with(
             .name
             .as_real()
             .unwrap();
-        let parts = emitter.parts();
+        let parts = emitter.parts(fn_names);
         let last = parts.len() - 1;
         for (position, part) in parts.into_iter().enumerate() {
             // Code that calls a hand-written function is attributed to the annotation naming it,
@@ -193,6 +187,29 @@ pub fn derive_fuzz_with(
         }
     }
     Ok(())
+}
+
+/// The candidates that can get a factory: those whose calls all go to candidates that can.
+fn buildable_types(candidates: &[Candidate<'_, '_>]) -> HashSet<StructId> {
+    // Start from nothing and keep adding the structs whose calls all go to structs already added,
+    // until nothing changes. A struct that contains itself is therefore never added.
+    let mut buildable = HashSet::new();
+    loop {
+        let before = buildable.len();
+        for (id, _, emitter) in candidates {
+            let ready = emitter.recursive_calls().all(|call| match call {
+                Call::Generated(dep) => buildable.contains(&dep),
+                Call::Custom => true,
+            });
+            if ready {
+                buildable.insert(*id);
+            }
+        }
+        if buildable.len() == before {
+            break;
+        }
+    }
+    buildable
 }
 
 #[cfg(test)]
