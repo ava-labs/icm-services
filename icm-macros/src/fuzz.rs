@@ -1,8 +1,9 @@
 //! This contains the macro definitions for deriving fuzz factories on Solidity structs.
 //!
 //! A factory builds one valid value of a struct from a seed, for use by fuzz tests. Deriving it is
-//! automatic for every struct that has both `#[pack]` and `#[unpack]`. There are two annotations,
-//! and both only say what cannot be inferred.
+//! automatic for every struct that has both `#[pack]` and `#[unpack]`. A struct that lacks either
+//! gets no factory, and a `#[fuzz(...)]` on it has no effect: it is neither used nor reported.
+//! There are two annotations, and both only say what cannot be inferred.
 //!
 //! `#[fuzz(ignore)]` on a struct: no factory is derived for it. A struct that has a field of this
 //! type then has to say how to build it, with `#[fuzz(method = ...)]` on that field.
@@ -11,7 +12,7 @@
 //! `name` instead of generated code. This is for a type the derived factory has no way to build
 //! itself, such as a struct that has no macros of its own. The function takes the stream state
 //! and returns the value and the advanced state, exactly like a generated factory:
-//! `function name(uint256 next) pure returns (T memory value, uint256 next)`. The state it is
+//! `function name(uint256 seed) pure returns (T memory value, uint256 next)`. The state it is
 //! handed has already been stepped, so it can be used as it is.
 //!
 //! The factory is `function fuzz{Name}(uint256 seed) internal pure returns (Name memory,
@@ -286,7 +287,7 @@ mod tests {
 
     #[test]
     fn matches_fixtures() {
-        let mismatched = "testing/fuzz/mismatched";
+        let mismatched = "testing/fuzz/mismatched/factories";
         let _ = std::fs::remove_dir_all(mismatched);
         std::fs::create_dir_all(mismatched).expect("Failed to create mismatched dir");
         reforge::testing::MacroTest::new()

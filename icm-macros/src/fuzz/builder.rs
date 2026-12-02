@@ -19,7 +19,9 @@ use crate::common::{
 };
 use crate::orchestrator::ItemRecord;
 
-/// The longest dynamic value generated when the annotation does not bound it any tighter.
+/// The longest dynamic value generated when nothing bounds its length: no `length` annotation, or
+/// a prefix wider than one byte. A one-byte prefix, which has a small range worth covering in
+/// full, and a constant length are not capped by it.
 const MAX_LEN: usize = 40;
 
 /// The name of the factory that goes with the generated pack function called `pack_fn_name`:
@@ -506,8 +508,9 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
         }
     }
 
-    /// The expression for the length of a dynamic value. A constant length is exact; a prefix
-    /// bounds the length by what the prefix can hold, up to a cap that keeps values small.
+    /// The expression for the length of a dynamic value. A constant length is exact, and a
+    /// one-byte prefix covers everything it can hold, including its largest value. Any other
+    /// value is capped at [`MAX_LEN`] to keep values small, which every wider prefix allows.
     fn length(&self, length: Option<&LengthSpec>) -> String {
         let next = &self.names.next;
         match length {

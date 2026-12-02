@@ -256,6 +256,52 @@ The generated code operates **zero-copy on the input buffer**: rather than alloc
 
 > **EVM version requirement:** The memory path uses the `mcopy` opcode, which requires **Cancun** or later. Projects deriving `#[unpack()]` must set `evm_version = "cancun"` (or newer) in their `foundry.toml`.
 
+### `#[fuzz(...)]`
+
+Every struct that has both `#[pack]` and `#[unpack]` also gets a **fuzz factory**: a function that builds one valid value of the struct from a seed, for use by fuzz tests. No annotation is needed. `#[fuzz(...)]` only says what the factory cannot infer. On a struct that lacks either direction it has no effect, and is not reported.
+
+```solidity
+function fuzzHeader(uint256 seed) internal pure returns (Header memory x, uint256 next)
+```
+
+The factory is placed next to the struct's `pack` function, so it is declared wherever `pack` is: in the same contract or library, or at file level, where the `internal` keyword is omitted. It is `internal` and unused by the contract, so it adds nothing to deployed bytecode. Its name follows the `pack` function's: `packHeader` gives `fuzzHeader`, and `#[pack(name = "encodeHeader")]` gives `fuzzEncodeHeader`.
+
+#### The stream
+
+The factory draws from a stream of pseudo-random words, `next = uint256(keccak256(abi.encode(next)))`, starting from `seed`. It returns the advanced state as `next`, so factories can be chained: pass one's `next` to the next call to get an unrelated value.
+
+#### What is built
+
+| Field | Value |
+|---|---|
+| `bool`, `address`, `uintN`, `intN`, `bytesN` | A word from the stream, truncated to the type |
+| Enum | A variant, chosen from the variants the enum has |
+| `bytes` / `string` | Random bytes. The length is 0 to 40, unless `length` bounds it: `length = constant` is exact, and `length = uint8` / `int8` covers the whole range of the prefix. Wider prefixes still stop at 40 to keep values small |
+| Array | Random elements, with the length chosen the same way |
+| Struct | Built by that struct's own factory, so it needs one |
+| Field skipped by both directions (`#[pack(ignore)]` and `#[unpack(default)]`) | Left at its default value |
+
+#### Annotations
+
+| Annotation | Effect |
+|---|---|
+| `#[fuzz(ignore)]` on a struct | The struct gets no factory. Structs that contain it then have to say how to build it, with `method` |
+| `#[fuzz(method = "name")]` on a field | Build the field by calling `name(next)` instead of generated code. It is called with the stream already stepped, and returns the value and the advanced state, like a factory: `function name(uint256 seed) pure returns (T memory value, uint256 next)` |
+
+A field needs `method` when its type is one the factory cannot build: a struct with no factory, a mapping, a function type, a fixed-point number, a fixed-size array, or a user-defined value type. It also needs one when `#[pack(method = ...)]` or `#[unpack(method = ...)]` handles it under `length = constant`: that length constrains the bytes of the method, not the field's value, so the factory cannot know what value fits it.
+
+#### When a struct gets no factory
+
+A struct is left without a factory when a field cannot be built and has no `method`, or when it contains a struct that has none. Each is reported on stderr, and the struct is otherwise unaffected:
+
+```
+warning: no fuzz factory for `Receipts`: it needs a factory for `Receipt`, which has none
+```
+
+A `method` that names a function that does not exist is reported by `solc`, against the `#[fuzz(method = ...)]` annotation that names it.
+
+A call from one factory to another is qualified with the contract the callee is declared in, so a factory is only found from a contract that can see it, as with `pack` and `unpack`.
+
 ## Usage
 
 Build `icm-macros` and point your Forge project at the resulting binary instead of `forge`:

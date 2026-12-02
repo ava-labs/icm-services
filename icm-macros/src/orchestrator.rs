@@ -282,8 +282,6 @@ impl PackState<Original> {
 
 impl<T: OffsetType + Ord> PackState<T> {
     /// What the rules that have run so far recorded for the item at `key`, if anything.
-    // Nothing reads this yet: it is the interface later rules will use.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn get(&self, key: MacroKey<T>) -> Option<&ItemRecord> {
         self.items.get(&key)
     }
