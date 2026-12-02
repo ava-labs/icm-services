@@ -258,3 +258,20 @@ func TestCheckAndUpdateResyncsAfterSettledTx(t *testing.T) {
 		})
 	}
 }
+
+// Being asked to stop is a clean exit. The relayer runs the updater in an
+// errgroup and exits fatally on its first error, so returning the context's
+// error would turn every graceful shutdown into a failure.
+func TestStartReturnsNilOnShutdown(t *testing.T) {
+	// No transaction is unconfirmed and the initial poll finds no P-chain block
+	// newer than the local state, so it needs nothing but the P-chain client.
+	pChainClient := mocks.NewMockCanonicalValidatorState(gomock.NewController(t))
+	pChainClient.EXPECT().GetLatestHeight(gomock.Any()).Return(uint64(0), nil).Times(1)
+	s := newTestUpdater(&fakeTxTracker{})
+	s.pChainClient = pChainClient
+	s.pollInterval = time.Hour
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.NoError(t, s.Start(ctx))
+}
