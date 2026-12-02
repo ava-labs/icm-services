@@ -8,6 +8,9 @@ on:
     tags:
       - "icm-relayer-*"
 
+# Jobs get no token permissions by default; each job declares the ones it needs.
+permissions: {}
+
 jobs:
   release:
     runs-on: ubuntu-22.04
