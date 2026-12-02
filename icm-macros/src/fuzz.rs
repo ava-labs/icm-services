@@ -30,9 +30,10 @@ use std::collections::HashSet;
 use reforge::PreprocessingData;
 use solar::sema::Gcx;
 
+use builder::{Call, Emitter, FactoryName, FactoryNames, fuzz_fn_name};
+
 use crate::common::{insertion_point, trigger_location};
 use crate::orchestrator::{MacroKey, PackState};
-use builder::{Call, Emitter, FactoryNames, fuzz_fn_name};
 
 pub use hooks::FieldArgs;
 
@@ -78,7 +79,13 @@ pub fn derive_fuzz_with(
         let key = MacroKey::from_span(ctx, struct_def.source, struct_def.span)
             .map_err(foundry_compilers::error::SolcError::msg)?;
         if let Some(pack) = state.get(key).and_then(|record| record.pack.as_ref()) {
-            fn_names.insert(id, fuzz_fn_name(&pack.fn_name));
+            fn_names.insert(
+                id,
+                FactoryName {
+                    name: fuzz_fn_name(&pack.fn_name),
+                    placed_in: pack.contract,
+                },
+            );
         }
     }
 

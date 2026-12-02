@@ -900,6 +900,94 @@ library Wire {
     }
 }
 
+contract Base {
+    function packInner(Inner memory obj) public pure returns (bytes memory) {
+        return abi.encodePacked(abi.encodePacked(obj.value));
+    }
+
+    function unpackInner(bytes memory data) public pure returns (uint256, Inner memory) {
+        /* solhint-disable no-inline-assembly */
+        /* solhint-disable var-name-mixedcase */
+        uint256 _initial_length;
+        assembly { _initial_length := mload(data) }
+        Inner memory result;
+
+        uint64 value;
+        assembly {
+            value := shr(192, mload(add(data, 32)))
+        }
+        assembly {
+            let _data_new_len := sub(mload(data), 8)
+            data := add(data, 8)
+            mstore(data, _data_new_len)
+        }
+        result.value = value;
+        uint256 _final_length;
+        assembly { _final_length := mload(data) }
+        return (_initial_length - _final_length, result);
+        /* solhint-enable no-inline-assembly */
+        /* solhint-enable var-name-mixedcase */
+    }
+
+    function fuzzInner(uint256 seed) internal pure returns (Inner memory x, uint256 next) {
+        next = seed;
+        next = uint256(keccak256(abi.encode(next)));
+        x.value = uint64(next);
+    }
+}
+
+// #[pack(contract="Base")]
+// #[unpack(contract="Base")]
+struct Inner {
+    uint64 value;
+}
+
+// A struct whose nested struct has its factory in another contract calls it by that contract's
+// name. This only builds where the contract inherits the other, as the pack function's own call
+// does.
+contract Derived is Base {
+    // #[pack()]
+    // #[unpack()]
+    struct Outer {
+        Inner inner;
+    }
+
+    function packOuter(Outer memory obj) public pure returns (bytes memory) {
+        return abi.encodePacked(packInner(obj.inner));
+    }
+
+    function unpackOuter(bytes memory data) public pure returns (uint256, Outer memory) {
+        /* solhint-disable no-inline-assembly */
+        /* solhint-disable var-name-mixedcase */
+        uint256 _initial_length;
+        assembly { _initial_length := mload(data) }
+        Outer memory result;
+
+        Inner memory inner;
+        {
+            uint256 _len_before;
+            assembly { _len_before := mload(data) }
+            uint256 read;
+            (read, inner) = unpackInner(data);
+            assembly {
+                data := add(data, read)
+                mstore(data, sub(_len_before, read))
+            }
+        }
+        result.inner = inner;
+        uint256 _final_length;
+        assembly { _final_length := mload(data) }
+        return (_initial_length - _final_length, result);
+        /* solhint-enable no-inline-assembly */
+        /* solhint-enable var-name-mixedcase */
+    }
+
+    function fuzzOuter(uint256 seed) internal pure returns (Outer memory x, uint256 next) {
+        next = seed;
+        (x.inner, next) = Base.fuzzInner(next);
+    }
+}
+
 // Two structs of the same name, packed into one library under different names. Their factories
 // follow the names of their pack functions.
 library Left {

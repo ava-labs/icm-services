@@ -37,8 +37,15 @@ pub fn fuzz_fn_name(pack_fn_name: &str) -> String {
     )
 }
 
-/// The factory names of the structs that have a generated pack function.
-pub type FactoryNames = HashMap<StructId, String>;
+/// Where the factory of a struct is declared, and what it is called.
+pub struct FactoryName {
+    pub name: String,
+    /// The contract it is emitted into, or `None` at file level.
+    pub placed_in: Option<ContractId>,
+}
+
+/// The factories of the structs that have a generated pack function.
+pub type FactoryNames = HashMap<StructId, FactoryName>;
 
 /// Collects the structs that a value of type `ty` is built from, and returns whether the factory
 /// can build `ty` at all. Fixed-point numbers, fixed-size arrays, mappings, function types and
@@ -168,13 +175,25 @@ pub struct Emitter<'a, 'hir> {
     names: Names,
 }
 
-/// The name of the factory of struct `id`. A struct with no generated pack function has no
-/// factory, but is still named the default way, as a call to it is reported as missing.
-fn callee_name(ctx: &Gcx, fn_names: &FactoryNames, id: StructId) -> String {
-    fn_names
-        .get(&id)
-        .cloned()
-        .unwrap_or_else(|| fuzz_fn_name(ctx.hir.strukt(id).name.as_str()))
+/// The name to call the factory of struct `id` by from code emitted into `placed_in`: qualified
+/// with the contract it is declared in, unless that is the contract the call is in or it is
+/// declared at file level. A struct with no generated pack function has no factory, but is still
+/// named the default way.
+fn callee_name(
+    ctx: &Gcx,
+    fn_names: &FactoryNames,
+    id: StructId,
+    placed_in: Option<ContractId>,
+) -> String {
+    let Some(factory) = fn_names.get(&id) else {
+        return fuzz_fn_name(ctx.hir.strukt(id).name.as_str());
+    };
+    match factory.placed_in {
+        Some(contract) if placed_in != Some(contract) => {
+            format!("{}.{}", ctx.hir.contract(contract).name, factory.name)
+        }
+        _ => factory.name.clone(),
+    }
 }
 
 impl<'a, 'hir> Emitter<'a, 'hir> {
@@ -323,7 +342,7 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
             TypeKind::Custom(id @ (ItemId::Struct(_) | ItemId::Enum(_))) => {
                 names.insert(root(&Self::custom_name(ctx, id, placed_in)).to_string());
                 if let ItemId::Struct(id) = id {
-                    names.insert(callee_name(ctx, fn_names, id));
+                    names.insert(root(&callee_name(ctx, fn_names, id, placed_in)).to_string());
                 }
             }
             _ => {}
@@ -388,7 +407,7 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
             }
             TypeKind::Elementary(e) => self.elementary(e, target, out),
             TypeKind::Custom(ItemId::Struct(id)) => {
-                let name = callee_name(self.ctx, self.fn_names, id);
+                let name = callee_name(self.ctx, self.fn_names, id, self.placed_in);
                 out.push_str(&format!("\n    ({target}, {next}) = {name}({next});"));
             }
             TypeKind::Custom(id @ ItemId::Enum(enum_id)) => {

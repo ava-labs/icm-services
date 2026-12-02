@@ -130,6 +130,25 @@ library Wire {
     }
 }
 
+contract Base {}
+
+// #[pack(contract="Base")]
+// #[unpack(contract="Base")]
+struct Inner {
+    uint64 value;
+}
+
+// A struct whose nested struct has its factory in another contract calls it by that contract's
+// name. This only builds where the contract inherits the other, as the pack function's own call
+// does.
+contract Derived is Base {
+    // #[pack()]
+    // #[unpack()]
+    struct Outer {
+        Inner inner;
+    }
+}
+
 // Two structs of the same name, packed into one library under different names. Their factories
 // follow the names of their pack functions.
 library Left {
