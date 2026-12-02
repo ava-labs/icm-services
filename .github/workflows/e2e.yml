@@ -43,6 +43,7 @@ jobs:
             shared: &shared
               - '.github/workflows/e2e.yml'
               - '.github/actions/**'
+              - 'icm-macros/**'
               - 'go.mod'
               - 'go.sum'
               - '**/*.go'
