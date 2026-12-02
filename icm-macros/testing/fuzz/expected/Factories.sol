@@ -620,6 +620,7 @@ function fuzzWithCustom(uint256 seed) pure returns (WithCustom memory x, uint256
     next = seed;
     next = uint256(keccak256(abi.encode(next)));
     x.nonce = uint64(next);
+    next = uint256(keccak256(abi.encode(next)));
     (x.receipts, next) = fuzzReceipts(next);
 }
 
@@ -800,6 +801,7 @@ function unpackHoldsOpaque(bytes memory data) pure returns (uint256, HoldsOpaque
 
 function fuzzHoldsOpaque(uint256 seed) pure returns (HoldsOpaque memory x, uint256 next) {
     next = seed;
+    next = uint256(keccak256(abi.encode(next)));
     (x.inner, next) = fuzzOpaque(next);
     next = uint256(keccak256(abi.encode(next)));
     x.count = uint64(next);

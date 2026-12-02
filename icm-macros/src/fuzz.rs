@@ -11,7 +11,8 @@
 //! `name` instead of generated code. This is for a type the derived factory has no way to build
 //! itself, such as a struct that has no macros of its own. The function takes the stream state
 //! and returns the value and the advanced state, exactly like a generated factory:
-//! `function name(uint256 next) pure returns (T memory value, uint256 next)`.
+//! `function name(uint256 next) pure returns (T memory value, uint256 next)`. The state it is
+//! handed has already been stepped, so it can be used as it is.
 //!
 //! The factory is `function fuzz{Name}(uint256 seed) internal pure returns (Name memory,
 //! uint256)`, placed next to the struct's `pack` function, with no visibility keyword at file

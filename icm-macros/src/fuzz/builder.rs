@@ -372,7 +372,12 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
             match factory {
                 FieldFactory::Skipped => {}
                 FieldFactory::Custom(method) => parts.push(Part {
-                    text: format!("\n    ({target}, {next}) = {method}({next});"),
+                    // Stepped first, like every other use of the stream, so that the method
+                    // never sees a state that an earlier field has already drawn from.
+                    text: format!(
+                        "\n    {}\n    ({target}, {next}) = {method}({next});",
+                        self.names.step()
+                    ),
                     fuzz_field: Some(index),
                 }),
                 FieldFactory::Generated(_) => {

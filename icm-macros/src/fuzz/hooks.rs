@@ -13,8 +13,8 @@ use crate::common::{annotation_text, split_args};
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct FieldArgs {
     /// The name of a hand-written factory that builds the field's value, in place of the code the
-    /// rule would generate. It is called as `method(next)` and returns the value and the advanced
-    /// stream, like a generated factory.
+    /// rule would generate. It is called as `method(next)`, with the stream already stepped, and
+    /// returns the value and the advanced stream, like a generated factory.
     pub method: Option<String>,
 }
 

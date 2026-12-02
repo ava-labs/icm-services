@@ -95,6 +95,7 @@ library Messages {
         x.height = uint64(next);
         next = uint256(keccak256(abi.encode(next)));
         x.kind = Kind(uint8(next % 2));
+        next = uint256(keccak256(abi.encode(next)));
         (x.tag, next) = fuzzTag(next);
         {
             next = uint256(keccak256(abi.encode(next)));

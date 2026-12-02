@@ -313,6 +313,7 @@ library TeleporterV2Parsing {
             }
             x.allowedRelayerAddresses = items0;
         }
+        next = uint256(keccak256(abi.encode(next)));
         (x.receipts, next) = fuzzTeleporterReceipts(next);
         {
             next = uint256(keccak256(abi.encode(next)));

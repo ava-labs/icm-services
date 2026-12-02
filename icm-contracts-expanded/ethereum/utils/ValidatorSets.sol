@@ -497,6 +497,7 @@ library ValidatorSets {
 
     function fuzzValidator(uint256 seed) internal pure returns (Validator memory x, uint256 next) {
         next = seed;
+        next = uint256(keccak256(abi.encode(next)));
         (x.blsPublicKey, next) = fuzzBlsPublicKey(next);
         next = uint256(keccak256(abi.encode(next)));
         x.weight = uint64(next);
