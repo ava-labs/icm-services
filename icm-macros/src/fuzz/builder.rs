@@ -8,7 +8,7 @@
 //! The stream is `next = uint256(keccak256(abi.encode(next)))`, stepped inline before each use. It
 //! needs no shared helper type, so a factory can be emitted anywhere a `pack` function can.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use solar::ast::ElementaryType;
 use solar::sema::Gcx;
@@ -22,10 +22,23 @@ use crate::orchestrator::ItemRecord;
 /// The longest dynamic value generated when the annotation does not bound it any tighter.
 const MAX_LEN: usize = 40;
 
-/// The name of the factory for the struct called `item_name`.
-pub fn fuzz_fn_name(item_name: &str) -> String {
-    format!("fuzz{item_name}")
+/// The name of the factory that goes with the generated pack function called `pack_fn_name`:
+/// `packFoo` gives `fuzzFoo`. Following the pack name keeps a `name` override on `#[pack]` working
+/// for the factory too, so structs that share a name stay apart. A name that does not start with
+/// `pack` is prefixed whole.
+pub fn fuzz_fn_name(pack_fn_name: &str) -> String {
+    let stem = pack_fn_name.strip_prefix("pack").unwrap_or(pack_fn_name);
+    let mut chars = stem.chars();
+    let first = chars.next().map(|c| c.to_ascii_uppercase());
+    format!(
+        "fuzz{}{}",
+        first.into_iter().collect::<String>(),
+        chars.as_str()
+    )
 }
+
+/// The factory names of the structs that have a generated pack function.
+pub type FactoryNames = HashMap<StructId, String>;
 
 /// Collects the structs that a value of type `ty` is built from, and returns whether the factory
 /// can build `ty` at all. Fixed-point numbers, fixed-size arrays, mappings, function types and
@@ -149,8 +162,19 @@ pub struct Emitter<'a, 'hir> {
     struct_def: &'a Struct<'hir>,
     record: &'a ItemRecord,
     placed_in: Option<ContractId>,
+    /// The names of the factories of the structs this one may call.
+    fn_names: &'a FactoryNames,
     factories: Vec<FieldFactory>,
     names: Names,
+}
+
+/// The name of the factory of struct `id`. A struct with no generated pack function has no
+/// factory, but is still named the default way, as a call to it is reported as missing.
+fn callee_name(ctx: &Gcx, fn_names: &FactoryNames, id: StructId) -> String {
+    fn_names
+        .get(&id)
+        .cloned()
+        .unwrap_or_else(|| fuzz_fn_name(ctx.hir.strukt(id).name.as_str()))
 }
 
 impl<'a, 'hir> Emitter<'a, 'hir> {
@@ -163,6 +187,7 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
         struct_def: &'a Struct<'hir>,
         record: &'a ItemRecord,
         placed_in: Option<ContractId>,
+        fn_names: &'a FactoryNames,
     ) -> Result<Self, String> {
         let factories = Self::build_factories(ctx, struct_def, record)?;
 
@@ -182,7 +207,7 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
                 }
                 FieldFactory::Generated(_) => {
                     let ty = &ctx.hir.variable(field_id).ty;
-                    Self::referenced_names(ctx, ty, placed_in, &mut used);
+                    Self::referenced_names(ctx, ty, placed_in, fn_names, &mut used);
                 }
             }
         }
@@ -192,6 +217,7 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
             struct_def,
             record,
             placed_in,
+            fn_names,
             factories,
             names: Names::avoiding(used),
         })
@@ -208,7 +234,8 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
     /// attributed to. The call to a hand-written function is its own piece, so that a missing
     /// function is reported against the `#[fuzz(method = ...)]` that names it.
     pub fn parts(&self) -> Vec<Part> {
-        let fn_name = fuzz_fn_name(self.struct_def.name.as_str());
+        let pack = self.record.pack.as_ref().expect("a factory follows a pack");
+        let fn_name = fuzz_fn_name(&pack.fn_name);
         let type_name = qualified_type_name(
             self.ctx,
             self.struct_def.name.as_str(),
@@ -286,14 +313,17 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
         ctx: &Gcx,
         ty: &Type<'_>,
         placed_in: Option<ContractId>,
+        fn_names: &FactoryNames,
         names: &mut HashSet<String>,
     ) {
         match ty.kind {
-            TypeKind::Array(arr) => Self::referenced_names(ctx, &arr.element, placed_in, names),
+            TypeKind::Array(arr) => {
+                Self::referenced_names(ctx, &arr.element, placed_in, fn_names, names)
+            }
             TypeKind::Custom(id @ (ItemId::Struct(_) | ItemId::Enum(_))) => {
                 names.insert(root(&Self::custom_name(ctx, id, placed_in)).to_string());
                 if let ItemId::Struct(id) = id {
-                    names.insert(fuzz_fn_name(ctx.hir.strukt(id).name.as_str()));
+                    names.insert(callee_name(ctx, fn_names, id));
                 }
             }
             _ => {}
@@ -358,7 +388,7 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
             }
             TypeKind::Elementary(e) => self.elementary(e, target, out),
             TypeKind::Custom(ItemId::Struct(id)) => {
-                let name = fuzz_fn_name(self.ctx.hir.strukt(id).name.as_str());
+                let name = callee_name(self.ctx, self.fn_names, id);
                 out.push_str(&format!("\n    ({target}, {next}) = {name}({next});"));
             }
             TypeKind::Custom(id @ ItemId::Enum(enum_id)) => {

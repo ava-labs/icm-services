@@ -130,6 +130,26 @@ library Wire {
     }
 }
 
+// Two structs of the same name, packed into one library under different names. Their factories
+// follow the names of their pack functions.
+library Left {
+    // #[pack(contract="Merged", name="packLeftPair")]
+    // #[unpack(contract="Merged", name="unpackLeftPair")]
+    struct Pair {
+        uint64 first;
+    }
+}
+
+library Right {
+    // #[pack(contract="Merged", name="packRightPair")]
+    // #[unpack(contract="Merged", name="unpackRightPair")]
+    struct Pair {
+        uint64 second;
+    }
+}
+
+library Merged {}
+
 function fuzzOpaque(uint256 seed) pure returns (Opaque memory opaque, uint256 next) {
     next = seed;
     opaque.data = abi.encodePacked(next);

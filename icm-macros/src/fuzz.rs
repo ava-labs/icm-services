@@ -32,7 +32,7 @@ use solar::sema::Gcx;
 
 use crate::common::{insertion_point, trigger_location};
 use crate::orchestrator::{MacroKey, PackState};
-use builder::{Call, Emitter};
+use builder::{Call, Emitter, FactoryNames, fuzz_fn_name};
 
 pub use hooks::FieldArgs;
 
@@ -70,6 +70,18 @@ pub fn derive_fuzz_with(
     data: &mut PreprocessingData<'_>,
     state: &PackState,
 ) -> foundry_compilers::error::Result<()> {
+    // Factories are named after the pack function of their struct, so that a `name` override on
+    // `#[pack]` keeps them apart too.
+    let mut fn_names = FactoryNames::new();
+    for id in ctx.hir.strukt_ids() {
+        let struct_def = ctx.hir.strukt(id);
+        let key = MacroKey::from_span(ctx, struct_def.source, struct_def.span)
+            .map_err(foundry_compilers::error::SolcError::msg)?;
+        if let Some(pack) = state.get(key).and_then(|record| record.pack.as_ref()) {
+            fn_names.insert(id, fuzz_fn_name(&pack.fn_name));
+        }
+    }
+
     let mut candidates = Vec::new();
     for id in ctx.hir.strukt_ids() {
         let struct_def = ctx.hir.strukt(id);
@@ -86,7 +98,7 @@ pub fn derive_fuzz_with(
         if record.fuzz_ignored {
             continue;
         }
-        match Emitter::new(ctx, struct_def, record, pack.contract) {
+        match Emitter::new(ctx, struct_def, record, pack.contract, &fn_names) {
             Ok(emitter) => candidates.push((id, pack.contract, emitter)),
             Err(reason) => warn_skipped(struct_def.name, &reason),
         }

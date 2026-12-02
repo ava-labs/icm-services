@@ -900,6 +900,94 @@ library Wire {
     }
 }
 
+// Two structs of the same name, packed into one library under different names. Their factories
+// follow the names of their pack functions.
+library Left {
+    // #[pack(contract="Merged", name="packLeftPair")]
+    // #[unpack(contract="Merged", name="unpackLeftPair")]
+    struct Pair {
+        uint64 first;
+    }
+}
+
+library Right {
+    // #[pack(contract="Merged", name="packRightPair")]
+    // #[unpack(contract="Merged", name="unpackRightPair")]
+    struct Pair {
+        uint64 second;
+    }
+}
+
+library Merged {
+    function packLeftPair(Left.Pair memory obj) public pure returns (bytes memory) {
+        return abi.encodePacked(abi.encodePacked(obj.first));
+    }
+
+    function packRightPair(Right.Pair memory obj) public pure returns (bytes memory) {
+        return abi.encodePacked(abi.encodePacked(obj.second));
+    }
+
+    function unpackLeftPair(bytes memory data) public pure returns (uint256, Left.Pair memory) {
+        /* solhint-disable no-inline-assembly */
+        /* solhint-disable var-name-mixedcase */
+        uint256 _initial_length;
+        assembly { _initial_length := mload(data) }
+        Left.Pair memory result;
+
+        uint64 first;
+        assembly {
+            first := shr(192, mload(add(data, 32)))
+        }
+        assembly {
+            let _data_new_len := sub(mload(data), 8)
+            data := add(data, 8)
+            mstore(data, _data_new_len)
+        }
+        result.first = first;
+        uint256 _final_length;
+        assembly { _final_length := mload(data) }
+        return (_initial_length - _final_length, result);
+        /* solhint-enable no-inline-assembly */
+        /* solhint-enable var-name-mixedcase */
+    }
+
+    function unpackRightPair(bytes memory data) public pure returns (uint256, Right.Pair memory) {
+        /* solhint-disable no-inline-assembly */
+        /* solhint-disable var-name-mixedcase */
+        uint256 _initial_length;
+        assembly { _initial_length := mload(data) }
+        Right.Pair memory result;
+
+        uint64 second;
+        assembly {
+            second := shr(192, mload(add(data, 32)))
+        }
+        assembly {
+            let _data_new_len := sub(mload(data), 8)
+            data := add(data, 8)
+            mstore(data, _data_new_len)
+        }
+        result.second = second;
+        uint256 _final_length;
+        assembly { _final_length := mload(data) }
+        return (_initial_length - _final_length, result);
+        /* solhint-enable no-inline-assembly */
+        /* solhint-enable var-name-mixedcase */
+    }
+
+    function fuzzLeftPair(uint256 seed) internal pure returns (Left.Pair memory x, uint256 next) {
+        next = seed;
+        next = uint256(keccak256(abi.encode(next)));
+        x.first = uint64(next);
+    }
+
+    function fuzzRightPair(uint256 seed) internal pure returns (Right.Pair memory x, uint256 next) {
+        next = seed;
+        next = uint256(keccak256(abi.encode(next)));
+        x.second = uint64(next);
+    }
+}
+
 function fuzzOpaque(uint256 seed) pure returns (Opaque memory opaque, uint256 next) {
     next = seed;
     opaque.data = abi.encodePacked(next);

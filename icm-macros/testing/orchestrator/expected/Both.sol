@@ -89,7 +89,7 @@ library Messages {
         return (1, Kind(uint8(data[0])));
     }
 
-    function fuzzHeader(uint256 seed) internal pure returns (Header memory x, uint256 next) {
+    function fuzzEncodeHeader(uint256 seed) internal pure returns (Header memory x, uint256 next) {
         next = seed;
         next = uint256(keccak256(abi.encode(next)));
         x.height = uint64(next);
