@@ -258,9 +258,17 @@ impl<'a, 'hir> Emitter<'a, 'hir> {
                 factories.push(FieldFactory::Skipped);
             } else {
                 let field = ctx.hir.variable(field_id);
+                let name = field.name.as_ref().map_or("?", |name| name.as_str());
+                if record.method_with_constant_length(index) {
+                    return Err(format!(
+                        "field `{name}` of `{}` is handled by a pack or unpack method under a \
+                         constant length, so a random value would almost never fit it; add \
+                         #[fuzz(method = ...)] to provide one",
+                        struct_def.name
+                    ));
+                }
                 let mut calls = Vec::new();
                 if !collect_deps(&field.ty, &mut calls) {
-                    let name = field.name.as_ref().map_or("?", |name| name.as_str());
                     return Err(format!(
                         "field `{name}` of `{}` has a type the factory cannot build; add \
                          #[fuzz(method = ...)] to provide one",

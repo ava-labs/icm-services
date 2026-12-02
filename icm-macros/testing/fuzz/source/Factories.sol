@@ -41,8 +41,8 @@ struct Sizes {
     bytes hash;
 }
 
-// A length on a field that a method handles constrains the bytes of the method, not the value of
-// the field, so the factory ignores it.
+// A constant length on a field that a method handles constrains the bytes of the method, not the
+// value of the field, so no factory can be derived unless the field names a fuzz method.
 // #[pack()]
 // #[unpack()]
 struct MethodLength {

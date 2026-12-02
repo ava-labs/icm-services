@@ -93,6 +93,18 @@ impl ItemRecord {
             .find_map(|field| field.length.as_ref())
     }
 
+    /// Whether a `method` handles the field at `index` in some direction under a constant
+    /// `length`. The generated code checks the method's bytes against that length, and the
+    /// factory has no way to know what value produces bytes of it.
+    pub fn method_with_constant_length(&self, index: usize) -> bool {
+        [&self.pack, &self.unpack]
+            .into_iter()
+            .flatten()
+            .filter_map(|generated| generated.fields.get(index))
+            .filter(|field| field.mode == FieldMode::Method)
+            .any(|field| matches!(field.length, Some(LengthSpec::Constant(_))))
+    }
+
     /// Whether the field at `index` is skipped in every recorded direction: it is neither
     /// written by `pack` nor read by `unpack`, so its value never reaches the wire.
     pub fn skipped(&self, index: usize) -> bool {
