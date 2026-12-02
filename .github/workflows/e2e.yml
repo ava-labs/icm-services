@@ -15,10 +15,16 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# Jobs get no token permissions by default; each job declares the ones it needs.
+permissions: {}
+
 jobs:
   # Detect which components changed and turn that into the list of suites to run.
   changes:
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      pull-requests: read # paths-filter lists the files a pull request changed
     outputs:
       matrix: ${{ steps.suites.outputs.matrix }}
       count: ${{ steps.suites.outputs.count }}
@@ -27,6 +33,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
+          persist-credentials: false
 
       - name: Detect changed components
         id: filter
@@ -87,6 +94,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.count != '0'
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
     strategy:
       # Keep every suite running when one fails, as the separate jobs used to.
       fail-fast: false
@@ -96,9 +105,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
+          persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
 
@@ -158,11 +168,13 @@ jobs:
 
       - name: Run E2E Tests
         # Forge installs to BASE_DIR, but updates the PATH definition in $HOME/.bashrc
+        env:
+          COMPONENT: ${{ matrix.component }}
         run: |
           export PATH=$PATH:$HOME/.foundry/bin:$HOME/.local/bin
           export PATH="$PATH:$GOPATH/bin"
           export PATH="$PATH:$HOME/.geth"
-          ./scripts/e2e_test.sh --components ${{ matrix.component }}
+          ./scripts/e2e_test.sh --components "$COMPONENT"
 
   # Branch protection requires this job instead of the individual suites. It always runs, so a
   # pull request that needs no suite still gets a passing check, and it fails when any suite did.

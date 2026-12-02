@@ -244,7 +244,6 @@ func main() {
 	relayerHealth := createHealthTrackers(cfg)
 
 	messageHandlerFactories, err := createMessageHandlerFactories(
-		logger,
 		cfg,
 		sourceClients,
 	)
@@ -279,7 +278,6 @@ func main() {
 		checkpoint.NewCheckpointManagerMetrics(relayerMetricsRegistry),
 		db,
 		ticker,
-		network,
 		cfg,
 		sourceClients,
 		destinationClients,
@@ -437,7 +435,6 @@ func buildConfig() (*config.Config, error) {
 }
 
 func createMessageHandlerFactories(
-	logger logging.Logger,
 	globalConfig *config.Config,
 	sourceClients map[ids.ID]*ethclient.Client,
 ) (map[ids.ID]map[common.Address]messages.MessageHandlerFactory, error) {
@@ -503,7 +500,6 @@ func createApplicationRelayers(
 	checkpointMetrics *checkpoint.CheckpointManagerMetrics,
 	db database.RelayerDatabase,
 	ticker *utils.Ticker,
-	network *peers.AppRequestNetwork,
 	cfg *config.Config,
 	sourceClients map[ids.ID]*ethclient.Client,
 	destinationClients map[ids.ID]vms.DestinationClient,
@@ -526,14 +522,12 @@ func createApplicationRelayers(
 
 		// Create the ApplicationRelayers
 		applicationRelayersForSource, minHeight, err := createApplicationRelayersForSourceChain(
-			ctx,
 			logger,
 			relayerMetrics,
 			checkpointMetrics,
 			db,
 			ticker,
 			sourceBlockchain,
-			network,
 			cfg,
 			currentHeight,
 			destinationClients,
@@ -556,14 +550,12 @@ func createApplicationRelayers(
 
 // createApplicationRelayersForSourceChain creates Application Relayers for a given source blockchain.
 func createApplicationRelayersForSourceChain(
-	ctx context.Context,
 	logger logging.Logger,
 	metrics *relayer.ApplicationRelayerMetrics,
 	checkpointMetrics *checkpoint.CheckpointManagerMetrics,
 	db database.RelayerDatabase,
 	ticker *utils.Ticker,
 	sourceBlockchain *config.SourceBlockchain,
-	network *peers.AppRequestNetwork,
 	cfg *config.Config,
 	currentHeight uint64,
 	destinationClients map[ids.ID]vms.DestinationClient,
@@ -633,7 +625,6 @@ func createApplicationRelayersForSourceChain(
 			applicationRelayer, err := relayer.NewApplicationRelayer(
 				log,
 				metrics,
-				network,
 				relayerID,
 				destinationClients[relayerID.DestinationBlockchainID],
 				sourceBlockchain,
@@ -720,7 +711,6 @@ func startMerkleSetUpdater(
 		signatureAggregator,
 		ethClient,
 		contract,
-		contractAddr,
 		txOpts,
 		networkID,
 		blockchainID,
@@ -728,6 +718,7 @@ func startMerkleSetUpdater(
 		pollInterval,
 		maxUpdateInterval,
 		extDest.MaxGasPriceGwei,
+		extDest.GetTxInclusionTimeout(),
 	)
 
 	return updater.Start(ctx)
@@ -738,6 +729,11 @@ func startZKConsensusUpdater(
 	logger logging.Logger,
 	zkCfg *config.ZKConsensusUpdater,
 ) error {
+	proofSource, err := newZKProofSource(zkCfg)
+	if err != nil {
+		return err
+	}
+
 	ethClient, err := ethclient.DialContext(ctx, zkCfg.RPCEndpoint)
 	if err != nil {
 		return fmt.Errorf(
@@ -767,13 +763,23 @@ func startZKConsensusUpdater(
 
 	updater := validatorupdater.NewConsensusUpdater(
 		logger,
-		validatorupdater.NewSubgraphClient(zkCfg.SubgraphURL),
+		proofSource,
 		ethClient,
 		contract,
 		contractAddr,
 		txOpts,
 		zkCfg.GetPollInterval(),
 		zkCfg.MaxGasPriceGwei,
+		zkCfg.GetTxInclusionTimeout(),
 	)
 	return updater.Start(ctx)
+}
+
+// newZKProofSource returns the source of SP1 Helios consensus proofs for a zk consensus updater.
+//
+// TODO: Return an SP1 Helios ProofSource once one is implemented. Until then, a configured zk
+// consensus updater fails at startup rather than running without proofs.
+// Issue: https://github.com/ava-labs/icm-services/issues/1626
+func newZKProofSource(*config.ZKConsensusUpdater) (validatorupdater.ProofSource, error) {
+	return nil, fmt.Errorf("zk consensus updater is not supported yet: no SP1 Helios proof source is implemented")
 }
