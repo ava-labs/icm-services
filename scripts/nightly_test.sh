@@ -101,7 +101,7 @@ GINKGO_FOCUS="ZKAdapter" ./scripts/e2e_test.sh --components ethereum-icm-verific
 echo "=== Step 6: Verifying Go execution proof pipeline against the fixture ==="
 BEACON_API_URL="$SAVED_BEACON_API_URL" \
 ETHEREUM_FIXTURE_PATH="$TESTDATA/ethereum_fixture.json" \
-go test ./messages/zk/proofs/ -run Integration -timeout 15m -v
+go test ./relayer/messages/zk/proofs/ -run Integration -timeout 15m -v
 
 echo ""
 echo " ******************************"

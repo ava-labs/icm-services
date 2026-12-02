@@ -7,8 +7,8 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/ava-labs/icm-services/messages"
-	"github.com/ava-labs/icm-services/messages/zk/proofs"
+	"github.com/ava-labs/icm-services/relayer/messages"
+	"github.com/ava-labs/icm-services/relayer/messages/zk/proofs"
 	"github.com/ava-labs/libevm/common"
 	"github.com/stretchr/testify/require"
 )

@@ -14,7 +14,7 @@ import (
 	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/avalanchego/vms/platformvm/warp"
 	merkleregistry "github.com/ava-labs/icm-services/abi-bindings/go/MerkleValidatorSetRegistry"
-	"github.com/ava-labs/icm-services/messages"
+	"github.com/ava-labs/icm-services/relayer/messages"
 	"github.com/ava-labs/icm-services/relayer/validatorupdater"
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/core/types"
