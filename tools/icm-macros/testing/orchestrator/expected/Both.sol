@@ -18,7 +18,11 @@ library Messages {
         bytes cache;
         // #[pack(method="encodeTag")]
         // #[unpack(method="decodeTag")]
+        // #[fuzz(method="fuzzTag")]
         bytes4 tag;
+        // #[pack(length=uint8)]
+        // #[unpack(length=uint8)]
+        bytes payload;
     }
 
     function encodeTag(bytes4 tag) internal pure returns (bytes memory) {
@@ -29,8 +33,18 @@ library Messages {
         return (4, bytes4(data));
     }
 
+    function fuzzTag(uint256 seed) internal pure returns (bytes4 tag, uint256 next) {
+        next = seed;
+        tag = bytes4(bytes32(next));
+    }
+
     function encodeHeader(Header memory obj) internal pure returns (bytes memory) {
-        return abi.encodePacked(abi.encodePacked(obj.height), packKind(obj.kind), encodeTag(obj.tag));
+        return abi.encodePacked(
+            abi.encodePacked(obj.height),
+            packKind(obj.kind),
+            encodeTag(obj.tag),
+            abi.encodePacked(uint8(obj.payload.length), obj.payload)
+        );
     }
 
     function packKind(Kind obj) public pure returns (bytes memory) {
@@ -59,6 +73,13 @@ library Messages {
             data = data[read:];
         }
         result.tag = tag;
+        bytes memory payload;
+        {
+            uint256 length = uint256(uint8(bytes1(data[0:1])));
+            payload = bytes(data[1:length + 1]);
+            data = data[1 + length:];
+        }
+        result.payload = payload;
 
         return (_initial_length - data.length, result);
         /* solhint-enable var-name-mixedcase */
@@ -66,5 +87,27 @@ library Messages {
 
     function unpackKind(bytes memory data) public pure returns (uint256, Kind) {
         return (1, Kind(uint8(data[0])));
+    }
+
+    function fuzzEncodeHeader(uint256 seed) internal pure returns (Header memory x, uint256 next) {
+        next = seed;
+        next = uint256(keccak256(abi.encode(next)));
+        x.height = uint64(next);
+        next = uint256(keccak256(abi.encode(next)));
+        x.kind = Kind(uint8(next % 2));
+        next = uint256(keccak256(abi.encode(next)));
+        (x.tag, next) = fuzzTag(next);
+        {
+            next = uint256(keccak256(abi.encode(next)));
+            bytes memory data0 = new bytes(next % 256);
+            for (uint256 index0; index0 < data0.length;) {
+                next = uint256(keccak256(abi.encode(next)));
+                data0[index0] = bytes1(uint8(next));
+                unchecked {
+                    ++index0;
+                }
+            }
+            x.payload = data0;
+        }
     }
 }

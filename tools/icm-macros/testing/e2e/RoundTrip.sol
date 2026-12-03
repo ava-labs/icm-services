@@ -29,7 +29,32 @@ struct Sizes {
     address[] Pair;
     // #[pack(length=32, method="RoundTrip.reverseBytes")]
     // #[unpack(length=32, method="RoundTrip.reverseBytes")]
+    // #[fuzz(method="RoundTrip.fuzzHash")]
     bytes ReverseHash;
+}
+
+// Types named like the locals of a factory, which it has to steer clear of.
+// #[pack()]
+// #[unpack()]
+enum index0 {
+    Left,
+    Right,
+    Both
+}
+
+// #[pack()]
+// #[unpack()]
+struct x {
+    uint8 v;
+}
+
+// Arrays of `bytes` and of an enum, and the type names above.
+// #[pack()]
+// #[unpack()]
+struct Awkward {
+    x inner;
+    index0[] picks;
+    bytes[] blobs;
 }
 
 // #[pack(contract="RoundTrip")]
@@ -73,10 +98,17 @@ library RoundTrip {
         address[] Pair;
         // #[pack(length=32, method="reverseBytes")]
         // #[unpack(length=32, method="reverseBytes")]
+        // #[fuzz(method="fuzzHash")]
         bytes ReverseHash;
     }
 
     uint256 internal constant PAIR_LENGTH = 2;
+
+    /// The hash is always 32 bytes, the length the wire format fixes for it.
+    function fuzzHash(uint256 seed) internal pure returns (bytes memory hash, uint256 next) {
+        next = uint256(keccak256(abi.encode(seed)));
+        hash = abi.encodePacked(next);
+    }
 
     function reverseBytes(bytes memory reversed) public pure returns (bytes memory) {
         uint256 length = reversed.length;

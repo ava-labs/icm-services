@@ -32,6 +32,7 @@ struct TeleporterMessageV2 {
     address[] allowedRelayerAddresses;
     // #[pack(method="serializeTeleporterReceipts")]
     // #[unpack(method="parseTeleporterReceipts")]
+    // #[fuzz(method="fuzzTeleporterReceipts")]
     TeleporterMessageReceipt[] receipts;
     bytes message;
 }
@@ -143,6 +144,29 @@ library TeleporterV2Parsing {
         }
         /* solhint-enable no-inline-assembly */
         return abi.encodePacked(uint32(addresses.length), serialized);
+    }
+
+    /**
+     * @notice Builds a pseudo-random list of receipts, for the generated `fuzzTeleporterMessageV2`.
+     * It takes and returns the state of the pseudo-random stream, like a generated fuzz factory.
+     * @dev Internal and unused outside of tests, so it adds nothing to the deployed bytecode.
+     */
+    function fuzzTeleporterReceipts(uint256 seed)
+        internal
+        pure
+        returns (TeleporterMessageReceipt[] memory receipts, uint256 next)
+    {
+        next = uint256(keccak256(abi.encode(seed)));
+        receipts = new TeleporterMessageReceipt[](next % 5);
+        for (uint256 i = 0; i < receipts.length;) {
+            next = uint256(keccak256(abi.encode(next)));
+            receipts[i].receivedMessageNonce = next;
+            next = uint256(keccak256(abi.encode(next)));
+            receipts[i].relayerRewardAddress = address(uint160(next));
+            unchecked {
+                ++i;
+            }
+        }
     }
 
     function packTeleporterMessageV2(TeleporterMessageV2 memory obj) internal pure returns (bytes memory) {
@@ -261,6 +285,73 @@ library TeleporterV2Parsing {
 
         return (_initial_length - data.length, result);
         /* solhint-enable var-name-mixedcase */
+    }
+
+    function fuzzTeleporterMessageV2(uint256 seed) internal pure returns (TeleporterMessageV2 memory x, uint256 next) {
+        next = seed;
+        next = uint256(keccak256(abi.encode(next)));
+        x.messageNonce = uint256(next);
+        next = uint256(keccak256(abi.encode(next)));
+        x.originSenderAddress = address(uint160(next));
+        next = uint256(keccak256(abi.encode(next)));
+        x.originTeleporterAddress = address(uint160(next));
+        next = uint256(keccak256(abi.encode(next)));
+        x.destinationBlockchainID = bytes32(bytes32(next));
+        next = uint256(keccak256(abi.encode(next)));
+        x.destinationAddress = address(uint160(next));
+        next = uint256(keccak256(abi.encode(next)));
+        x.requiredGasLimit = uint256(next);
+        {
+            next = uint256(keccak256(abi.encode(next)));
+            address[] memory items0 = new address[](next % 41);
+            for (uint256 index0; index0 < items0.length;) {
+                next = uint256(keccak256(abi.encode(next)));
+                items0[index0] = address(uint160(next));
+                unchecked {
+                    ++index0;
+                }
+            }
+            x.allowedRelayerAddresses = items0;
+        }
+        next = uint256(keccak256(abi.encode(next)));
+        (x.receipts, next) = fuzzTeleporterReceipts(next);
+        {
+            next = uint256(keccak256(abi.encode(next)));
+            bytes memory data0 = new bytes(next % 41);
+            for (uint256 index0; index0 < data0.length;) {
+                next = uint256(keccak256(abi.encode(next)));
+                data0[index0] = bytes1(uint8(next));
+                unchecked {
+                    ++index0;
+                }
+            }
+            x.message = data0;
+        }
+    }
+
+    function fuzzTeleporterICMMessage(uint256 seed)
+        internal
+        pure
+        returns (TeleporterICMMessage memory x, uint256 next)
+    {
+        next = seed;
+        (x.message, next) = fuzzTeleporterMessageV2(next);
+        next = uint256(keccak256(abi.encode(next)));
+        x.sourceNetworkID = uint32(next);
+        next = uint256(keccak256(abi.encode(next)));
+        x.sourceBlockchainID = bytes32(bytes32(next));
+        {
+            next = uint256(keccak256(abi.encode(next)));
+            bytes memory data0 = new bytes(next % 41);
+            for (uint256 index0; index0 < data0.length;) {
+                next = uint256(keccak256(abi.encode(next)));
+                data0[index0] = bytes1(uint8(next));
+                unchecked {
+                    ++index0;
+                }
+            }
+            x.attestation = data0;
+        }
     }
 }
 
