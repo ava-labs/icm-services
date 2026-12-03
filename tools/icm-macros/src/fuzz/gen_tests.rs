@@ -137,7 +137,9 @@ fn generated_files(
 
     let mut files: BTreeMap<PathBuf, GeneratedFile> = BTreeMap::new();
     for (source, cases) in by_source {
-        let dir = output_dir(data, &source);
+        let Some(dir) = output_dir(data, &source) else {
+            continue;
+        };
         let stem = source
             .file_stem()
             .and_then(|stem| stem.to_str())
@@ -175,15 +177,17 @@ fn real_path(ctx: &Gcx, source: SourceId) -> eyre::Result<PathBuf> {
 }
 
 /// The directory the tests of `source` go in: `tests/generated` in the profile's source directory.
-fn output_dir(data: &PreprocessingData<'_>, source: &Path) -> PathBuf {
+///
+/// A source outside it has none: it is only here because the profile imports it, and the profile
+/// that holds it generates its tests, from the same place.
+fn output_dir(data: &PreprocessingData<'_>, source: &Path) -> Option<PathBuf> {
     // The source directory is relative to the project root, and the sources are keyed by paths
     // that either include the root or are relative to where the rules run from.
     let rooted = data.root_dir.join(data.src_dir);
-    let base = [rooted.as_path(), data.src_dir]
+    [rooted.as_path(), data.src_dir]
         .into_iter()
         .find(|base| source.starts_with(base))
-        .unwrap_or(&rooted);
-    base.join("tests").join("generated")
+        .map(|base| base.join("tests").join("generated"))
 }
 
 /// The `[fmt]` section of the project's `foundry.toml`, which is what `reforge fmt` formats with.
