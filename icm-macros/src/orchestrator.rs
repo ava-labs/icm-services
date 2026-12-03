@@ -7,17 +7,23 @@
 //! therefore read whatever the rules before it recorded, and that order is spelled out in
 //! [`derive_all`] rather than implied by registration order.
 //!
-//! The individual rules (`derive_pack`, `derive_unpack`) remain callable on their own, with a
-//! throwaway [`PackState`], so they can still be tested in isolation.
+//! The rules are `derive_pack` and `derive_unpack`, which generate the functions, then the fuzz
+//! rule, which reads the `#[fuzz(...)]` annotations into the state and generates a factory for
+//! each struct that has both functions. `derive_pack` and `derive_unpack` remain callable on their
+//! own, with a throwaway [`PackState`], so they can still be tested in isolation.
 
 use std::collections::BTreeMap;
 
-use reforge::PreprocessingData;
+use reforge::{
+    OriginalOffset, PreprocessingData,
+    span_utils::{Expanded, Offset, OffsetType, Original},
+};
 use solar::ast::Span;
-use solar::interface::BytePos;
 use solar::sema::Gcx;
-use solar::sema::hir::ContractId;
+use solar::sema::hir::{self, ContractId, SourceId};
 
+use crate::common::LengthSpec;
+use crate::fuzz::{self, derive_fuzz_with, record_fuzz_annotations};
 use crate::pack::derive_pack_with;
 use crate::unpack::derive_unpack_with;
 
@@ -30,6 +36,15 @@ pub enum FieldMode {
     Method,
     /// Not written (`pack(ignore)`) or not read (`unpack(default)`).
     Skipped,
+}
+
+/// How one direction of the generated code handles a single field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldRecord {
+    pub mode: FieldMode,
+    /// The field's `length` annotation, if it had one. Only meaningful for dynamically sized
+    /// fields: it is what a generator has to respect for the generated function to accept a value.
+    pub length: Option<LengthSpec>,
 }
 
 /// What a rule generated for one item: enough to emit a correct call to the function and to
@@ -48,7 +63,7 @@ pub struct GeneratedFn {
     /// needs the original bytes must pass a copy.
     pub calldata: bool,
     /// One entry per struct field in declaration order. Empty for enums.
-    pub fields: Vec<FieldMode>,
+    pub fields: Vec<FieldRecord>,
 }
 
 /// Everything recorded about one annotated item.
@@ -56,61 +71,239 @@ pub struct GeneratedFn {
 pub struct ItemRecord {
     pub pack: Option<GeneratedFn>,
     pub unpack: Option<GeneratedFn>,
+    /// The `#[fuzz(...)]` annotation of each struct field in declaration order. Empty when no
+    /// field has one, and for enums.
+    pub fuzz: Vec<fuzz::FieldArgs>,
+    /// Whether the struct is annotated `#[fuzz(ignore)]`.
+    pub fuzz_ignored: bool,
 }
 
-/// Identifies an item by where it starts and ends. Byte positions are global across the source
-/// map, so a key is unique across files, and keys order by position in the source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct ItemKey {
-    lo: BytePos,
-    hi: BytePos,
+impl ItemRecord {
+    /// The `length` annotation that constrains the value of the field at `index`. The generated
+    /// `pack` is the one that enforces it, so its annotation wins and unpack's is the fallback.
+    ///
+    /// A direction that hands the field to a `method` does not count: there the annotation
+    /// constrains the bytes the method reads or writes, which need not be the field's length.
+    pub fn field_length(&self, index: usize) -> Option<&LengthSpec> {
+        [&self.pack, &self.unpack]
+            .into_iter()
+            .flatten()
+            .filter_map(|generated| generated.fields.get(index))
+            .filter(|field| field.mode == FieldMode::Auto)
+            .find_map(|field| field.length.as_ref())
+    }
+
+    /// Whether a `method` handles the field at `index` in some direction under a constant
+    /// `length`. The generated code checks the method's bytes against that length, and the
+    /// factory has no way to know what value produces bytes of it.
+    pub fn method_with_constant_length(&self, index: usize) -> bool {
+        [&self.pack, &self.unpack]
+            .into_iter()
+            .flatten()
+            .filter_map(|generated| generated.fields.get(index))
+            .filter(|field| field.mode == FieldMode::Method)
+            .any(|field| matches!(field.length, Some(LengthSpec::Constant(_))))
+    }
+
+    /// Whether the field at `index` is skipped in every recorded direction: it is neither
+    /// written by `pack` nor read by `unpack`, so its value never reaches the wire.
+    pub fn skipped(&self, index: usize) -> bool {
+        [&self.pack, &self.unpack]
+            .into_iter()
+            .flatten()
+            .all(|generated| {
+                generated
+                    .fields
+                    .get(index)
+                    .is_some_and(|field| field.mode == FieldMode::Skipped)
+            })
+    }
+
+    /// The hand-written factory the field at `index` is annotated with, if any.
+    pub fn fuzz_method(&self, index: usize) -> Option<&str> {
+        self.fuzz.get(index)?.method.as_deref()
+    }
 }
 
-impl From<Span> for ItemKey {
-    fn from(span: Span) -> Self {
+/// An annotated HIR item: where it is defined, which is all [`PackState`] needs to record it.
+pub trait HirItem {
+    fn source(&self) -> SourceId;
+    fn span(&self) -> Span;
+}
+
+impl HirItem for hir::Struct<'_> {
+    fn source(&self) -> SourceId {
+        self.source
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+impl HirItem for hir::Enum<'_> {
+    fn source(&self) -> SourceId {
+        self.source
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// Identifies an item by the file it is in and the offset where it starts.
+///
+/// An offset is relative to the start of its file, so the [`SourceId`] is what makes a key
+/// unique across files.
+///
+/// `T` says which text the offset points into: [`Original`] is the source as written, which is
+/// what the HIR spans refer to, and [`Expanded`] is the source after the rules' edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MacroKey<T: OffsetType> {
+    source: SourceId,
+    offset: Offset<T>,
+}
+
+impl MacroKey<Original> {
+    /// The key of the item whose span is `span`, in the file `source`.
+    pub fn from_span(ctx: &Gcx, source: SourceId, span: Span) -> eyre::Result<Self> {
+        let file = &ctx
+            .sources
+            .get(source)
+            .ok_or_else(|| eyre::eyre!("no source for {source:?}"))?
+            .file;
+        Ok(Self {
+            source,
+            offset: OriginalOffset::from_solar_pos(file, span.lo())?,
+        })
+    }
+
+    /// The same item's key once the edits recorded in `data` so far are accounted for.
+    // Only the tests point into the expanded text so far.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn expand(
+        self,
+        ctx: &Gcx,
+        data: &PreprocessingData<'_>,
+    ) -> eyre::Result<MacroKey<Expanded>> {
+        let path = ctx
+            .sources
+            .get(self.source)
+            .and_then(|source| source.file.name.as_real())
+            .ok_or_else(|| eyre::eyre!("no real path for {:?}", self.source))?;
+        Ok(MacroKey {
+            source: self.source,
+            offset: data.adjusted_offset(path, self.offset)?,
+        })
+    }
+}
+
+/// State that the rules write to as they run, keyed by where the annotated item starts.
+///
+/// Rules fill a `PackState<Original>`, since the HIR they read from describes the original
+/// source. [`PackState::into_expanded`] turns it into a `PackState<Expanded>` once every rule
+/// has run, which is the form for anything that needs to point into the expanded text.
+#[derive(Debug)]
+pub struct PackState<T: OffsetType = Original> {
+    items: BTreeMap<MacroKey<T>, ItemRecord>,
+}
+
+impl<T: OffsetType> Default for PackState<T> {
+    fn default() -> Self {
         Self {
-            lo: span.lo(),
-            hi: span.hi(),
+            items: BTreeMap::new(),
         }
     }
 }
 
-/// State that the rules write to as they run, keyed by the span of the annotated item.
-///
-/// Ordered by source position, so a rule that iterates it emits output in a stable order. The
-/// expanded contracts are committed and CI fails when they change, so iteration order must not
-/// vary from run to run.
-#[derive(Debug, Default)]
-pub struct PackState {
-    items: BTreeMap<ItemKey, ItemRecord>,
-}
-
-impl PackState {
-    pub fn record_pack(&mut self, item: Span, generated: GeneratedFn) {
-        self.items.entry(item.into()).or_default().pack = Some(generated);
+impl PackState<Original> {
+    pub fn record_pack(
+        &mut self,
+        ctx: &Gcx,
+        item: &impl HirItem,
+        generated: GeneratedFn,
+    ) -> foundry_compilers::error::Result<()> {
+        self.entry(ctx, item)?.pack = Some(generated);
+        Ok(())
     }
 
-    pub fn record_unpack(&mut self, item: Span, generated: GeneratedFn) {
-        self.items.entry(item.into()).or_default().unpack = Some(generated);
+    pub fn record_unpack(
+        &mut self,
+        ctx: &Gcx,
+        item: &impl HirItem,
+        generated: GeneratedFn,
+    ) -> foundry_compilers::error::Result<()> {
+        self.entry(ctx, item)?.unpack = Some(generated);
+        Ok(())
     }
 
-    /// What the rules that have run so far recorded for the item at `item`, if anything.
-    // Nothing reads this yet: it is the interface later rules will use.
+    pub fn record_fuzz(
+        &mut self,
+        ctx: &Gcx,
+        item: &impl HirItem,
+        ignored: bool,
+        fields: Vec<fuzz::FieldArgs>,
+    ) -> foundry_compilers::error::Result<()> {
+        let record = self.entry(ctx, item)?;
+        record.fuzz_ignored = ignored;
+        record.fuzz = fields;
+        Ok(())
+    }
+
+    fn entry(
+        &mut self,
+        ctx: &Gcx,
+        item: &impl HirItem,
+    ) -> foundry_compilers::error::Result<&mut ItemRecord> {
+        let key = MacroKey::from_span(ctx, item.source(), item.span())
+            .map_err(foundry_compilers::error::SolcError::msg)?;
+        Ok(self.items.entry(key).or_default())
+    }
+
+    /// Re-keys every record to the expanded text, using the edits recorded in `data`. Call it
+    /// after the last rule has run: later edits would shift the offsets again.
+    ///
+    /// Errors if a source has no real path, or if two items end up with the same expanded key.
+    /// The rules only insert text, which keeps distinct offsets distinct.
+    // Only the tests point into the expanded text so far.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub fn get(&self, item: Span) -> Option<&ItemRecord> {
-        self.items.get(&item.into())
+    pub fn into_expanded(
+        self,
+        ctx: &Gcx,
+        data: &PreprocessingData<'_>,
+    ) -> eyre::Result<PackState<Expanded>> {
+        let mut items = BTreeMap::new();
+        for (key, record) in self.items {
+            let expanded = key.expand(ctx, data)?;
+            eyre::ensure!(
+                items.insert(expanded, record).is_none(),
+                "two items map to the same expanded offset: {expanded:?}"
+            );
+        }
+        Ok(PackState { items })
     }
 }
 
-/// Runs every rule against `state`. Rules run in the order below, and a rule may read what the
-/// ones above it recorded.
+impl<T: OffsetType + Ord> PackState<T> {
+    /// What the rules that have run so far recorded for the item at `key`, if anything.
+    pub fn get(&self, key: MacroKey<T>) -> Option<&ItemRecord> {
+        self.items.get(&key)
+    }
+}
+
+/// Runs every rule, in the order below, and a rule may read what the ones above it recorded.
+/// Returns what they recorded, keyed to the original source. A caller that needs to point into the
+/// expanded text converts it with [`PackState::into_expanded`].
 fn run_rules(
     ctx: &Gcx,
     data: &mut PreprocessingData<'_>,
-    state: &mut PackState,
-) -> foundry_compilers::error::Result<()> {
-    derive_pack_with(ctx, data, state)?;
-    derive_unpack_with(ctx, data, state)
+) -> foundry_compilers::error::Result<PackState> {
+    let mut state = PackState::default();
+    derive_pack_with(ctx, data, &mut state)?;
+    derive_unpack_with(ctx, data, &mut state)?;
+    record_fuzz_annotations(ctx, data, &mut state)?;
+    derive_fuzz_with(ctx, data, &state)?;
+    Ok(state)
 }
 
 /// The single registered macro rule.
@@ -118,7 +311,7 @@ pub fn derive_all(
     ctx: &Gcx,
     data: &mut PreprocessingData<'_>,
 ) -> foundry_compilers::error::Result<()> {
-    run_rules(ctx, data, &mut PackState::default())
+    run_rules(ctx, data).map(drop)
 }
 
 #[cfg(test)]
@@ -134,17 +327,27 @@ mod tests {
         ctx: &Gcx,
         data: &mut PreprocessingData<'_>,
     ) -> foundry_compilers::error::Result<()> {
-        let mut state = PackState::default();
-        run_rules(ctx, data, &mut state)?;
+        let state = run_rules(ctx, data)?
+            .into_expanded(ctx, data)
+            .map_err(foundry_compilers::error::SolcError::msg)?;
 
         let describe = |direction: &str, generated: &Option<GeneratedFn>| {
             generated.as_ref().map(|g| {
                 let contract = g
                     .contract
                     .map_or("-".to_string(), |id| ctx.hir.contract(id).name.to_string());
+                let fields = g
+                    .fields
+                    .iter()
+                    .map(|f| match &f.length {
+                        Some(length) => format!("{:?}({length:?})", f.mode),
+                        None => format!("{:?}", f.mode),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 format!(
-                    "{direction} {} in {contract} [{}] calldata={} {:?}",
-                    g.fn_name, g.visibility, g.calldata, g.fields
+                    "{direction} {} in {contract} [{}] calldata={} [{fields}]",
+                    g.fn_name, g.visibility, g.calldata
                 )
             })
         };
@@ -152,12 +355,20 @@ mod tests {
         let items = ctx
             .hir
             .enums()
-            .map(|e| (e.name.to_string(), e.span))
-            .chain(ctx.hir.structs().map(|s| (s.name.to_string(), s.span)));
-        for (name, span) in items {
-            if let Some(record) = state.get(span) {
+            .map(|e| (e.name.to_string(), e.source, e.span))
+            .chain(
+                ctx.hir
+                    .structs()
+                    .map(|s| (s.name.to_string(), s.source, s.span)),
+            );
+        for (name, source, span) in items {
+            let key = MacroKey::from_span(ctx, source, span)
+                .and_then(|key| key.expand(ctx, data))
+                .map_err(foundry_compilers::error::SolcError::msg)?;
+            if let Some(record) = state.get(key) {
+                let fuzz: Vec<_> = record.fuzz.iter().map(|f| f.method.as_deref()).collect();
                 captured.push(format!(
-                    "{name}: {} | {}",
+                    "{name}: {} | {} | fuzz {fuzz:?}",
                     describe("pack", &record.pack).unwrap_or_default(),
                     describe("unpack", &record.unpack).unwrap_or_default(),
                 ));
@@ -236,11 +447,13 @@ mod tests {
             captured,
             vec![
                 "Kind: pack packKind in Messages [public] calldata=false [] \
-                 | unpack unpackKind in Messages [public] calldata=false []",
+                 | unpack unpackKind in Messages [public] calldata=false [] \
+                 | fuzz []",
                 "Header: pack encodeHeader in Messages [internal] calldata=false \
-                 [Auto, Auto, Skipped, Method] \
+                 [Auto, Auto, Skipped, Method, Auto(Type(Uint(1)))] \
                  | unpack decodeHeader in Messages [internal] calldata=true \
-                 [Auto, Auto, Skipped, Method]",
+                 [Auto, Auto, Skipped, Method, Auto(Type(Uint(1)))] \
+                 | fuzz [None, None, None, Some(\"fuzzTag\"), None]",
             ]
         );
     }
