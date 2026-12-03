@@ -75,13 +75,13 @@ repo root).
 Either copy the generated fixture to that default location:
 
 ```bash
-cp testdata/ethereum_fixture.json ../../../tests/testdata/
+cp testdata/ethereum_fixture.json ../../tests/testdata/
 ```
 
 or point the variable at it directly:
 
 ```bash
-cd ../../..   # or the repo root
-ETHEREUM_FIXTURE_PATH=scripts/tools/fixture-gen/testdata/ethereum_fixture.json \
+cd ../..   # or the repo root
+ETHEREUM_FIXTURE_PATH=tools/fixture-gen/testdata/ethereum_fixture.json \
 GINKGO_FOCUS="ZKAdapter" ./scripts/e2e_test.sh 
 ```

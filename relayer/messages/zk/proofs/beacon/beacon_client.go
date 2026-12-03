@@ -41,7 +41,7 @@ func NewBeaconClient(baseURL string) *BeaconClient {
 }
 
 // BlockRoot returns the beacon block root for the given slot.
-// For reference, see fetchBeaconBlockRoot in /scripts/tools/fixture-gen/generate_fixture.mts
+// For reference, see fetchBeaconBlockRoot in /tools/fixture-gen/generate_fixture.mts
 // for how to fetch a block root from a beacon node.
 func (c *BeaconClient) BlockRoot(ctx context.Context, slot uint64) (common.Hash, error) {
 	url := fmt.Sprintf("%s/eth/v1/beacon/blocks/%d/root", c.baseURL, slot)

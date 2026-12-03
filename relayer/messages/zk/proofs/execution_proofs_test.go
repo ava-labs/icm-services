@@ -19,7 +19,7 @@ const testdataFixturePath = "../../../../tests/testdata/ethereum_fixture.json"
 
 // executionFixture mirrors the executionProof field of the fixture object
 // from the fixture generation script tool.
-// See: scripts/tools/fixture-gen/generate_fixture.mts
+// See: tools/fixture-gen/generate_fixture.mts
 type executionFixture struct {
 	AnchorBeaconBlockRoot string `json:"anchorBeaconBlockRoot"`
 	ExecutionProof        struct {
