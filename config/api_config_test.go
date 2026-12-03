@@ -1,24 +1,23 @@
 // Copyright (C) 2024, Ava Labs, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
-package utils
+package config
 
 import (
 	"testing"
 
-	"github.com/ava-labs/icm-services/config"
 	"github.com/stretchr/testify/require"
 )
 
-func TestInitializeOptionsLength(t *testing.T) {
+func TestAPIConfigOptionsLength(t *testing.T) {
 	tests := []struct {
 		name           string
-		apiConfig      *config.APIConfig
+		apiConfig      *APIConfig
 		expectedLength int
 	}{
 		{
 			name: "two query params and two headers",
-			apiConfig: &config.APIConfig{
+			apiConfig: &APIConfig{
 				BaseURL: "http://localhost:9650",
 				QueryParams: map[string]string{
 					"param1": "value1",
@@ -33,7 +32,7 @@ func TestInitializeOptionsLength(t *testing.T) {
 		},
 		{
 			name: "one query param",
-			apiConfig: &config.APIConfig{
+			apiConfig: &APIConfig{
 				BaseURL: "http://localhost:9650",
 				QueryParams: map[string]string{
 					"token": "value",
@@ -43,7 +42,7 @@ func TestInitializeOptionsLength(t *testing.T) {
 		},
 		{
 			name: "empty config",
-			apiConfig: &config.APIConfig{
+			apiConfig: &APIConfig{
 				BaseURL: "http://localhost:9650",
 			},
 			expectedLength: 0,
@@ -58,8 +57,8 @@ func TestInitializeOptionsLength(t *testing.T) {
 	}
 }
 
-func TestInitializeOptionsCreatesCorrectTypes(t *testing.T) {
-	apiConfig := &config.APIConfig{
+func TestAPIConfigOptionsCreatesCorrectTypes(t *testing.T) {
+	apiConfig := &APIConfig{
 		BaseURL: "http://localhost:9650",
 		QueryParams: map[string]string{
 			"token": "test-token",
