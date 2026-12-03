@@ -9,10 +9,10 @@ import (
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/logging"
-	"github.com/ava-labs/icm-services/database"
-	"github.com/ava-labs/icm-services/messages"
-	"github.com/ava-labs/icm-services/messages/mocks"
 	"github.com/ava-labs/icm-services/relayer/checkpoint"
+	"github.com/ava-labs/icm-services/relayer/database"
+	"github.com/ava-labs/icm-services/relayer/messages"
+	"github.com/ava-labs/icm-services/relayer/messages/mocks"
 	"github.com/ava-labs/icm-services/vms/evm"
 	"github.com/ava-labs/libevm/common"
 	"github.com/prometheus/client_golang/prometheus"
