@@ -5,6 +5,7 @@
 pragma solidity ^0.8.30;
 
 import {Test} from "@forge-std/Test.sol";
+import {VmSafe} from "@forge-std/Vm.sol";
 import {
     TeleporterICMMessage,
     TeleporterMessageV2,
@@ -15,29 +16,27 @@ import {
 /// are copied on the way in.
 contract TeleporterMessageV2FuzzHarness {
     /// Builds the value of `seed` and checks that it packs and unpacks, reverting if it does
-    /// not. It is its own call so that the memory it uses is freed when it returns, which
-    /// is what lets `setUp` try many seeds.
+    /// not. It returns the value and the size of its packed form. It is its own call so that
+    /// the memory it uses is freed when it returns, which is what lets `setUp` try many seeds.
     function fixtureTeleporterV2ParsingTeleporterMessageV2(
         uint256 seed
-    ) external view returns (bytes memory) {
+    ) external view returns (bytes memory, uint256) {
         (TeleporterMessageV2 memory built,) = TeleporterV2Parsing.fuzzTeleporterMessageV2(seed);
-        this.callUnpackTeleporterV2ParsingTeleporterMessageV2(
-            TeleporterV2Parsing.packTeleporterMessageV2(built)
-        );
-        return abi.encode(built);
+        bytes memory packed = TeleporterV2Parsing.packTeleporterMessageV2(built);
+        this.callUnpackTeleporterV2ParsingTeleporterMessageV2(packed);
+        return (abi.encode(built), packed.length);
     }
 
     /// Builds the value of `seed` and checks that it packs and unpacks, reverting if it does
-    /// not. It is its own call so that the memory it uses is freed when it returns, which
-    /// is what lets `setUp` try many seeds.
+    /// not. It returns the value and the size of its packed form. It is its own call so that
+    /// the memory it uses is freed when it returns, which is what lets `setUp` try many seeds.
     function fixtureTeleporterV2ParsingTeleporterICMMessage(
         uint256 seed
-    ) external view returns (bytes memory) {
+    ) external view returns (bytes memory, uint256) {
         (TeleporterICMMessage memory built,) = TeleporterV2Parsing.fuzzTeleporterICMMessage(seed);
-        this.callUnpackTeleporterV2ParsingTeleporterICMMessage(
-            TeleporterV2Parsing.packTeleporterICMMessage(built)
-        );
-        return abi.encode(built);
+        bytes memory packed = TeleporterV2Parsing.packTeleporterICMMessage(built);
+        this.callUnpackTeleporterV2ParsingTeleporterICMMessage(packed);
+        return (abi.encode(built), packed.length);
     }
 
     function callPackTeleporterV2ParsingTeleporterMessageV2(
@@ -75,10 +74,33 @@ abstract contract TeleporterMessageV2FuzzBase is Test {
 
     TeleporterMessageV2FuzzHarness internal _harness = new TeleporterMessageV2FuzzHarness();
 
-    /// The seeds that gave a value `setUp` found accepted.
+    /// The seeds that gave a value `setUp` found accepted, smallest packed value first. The
+    /// fuzzer shrinks `pick` towards 0, so a failure tends towards a smaller value, though the
+    /// shrinker does not always get to the smallest.
     uint256[] internal _seeds;
 
+    /// The packed size of the value of each seed in `_seeds`. Only `setUp` uses it, while
+    /// ordering the seeds, and it is not kept.
+    uint256[] internal _sizes;
+
     error NoAcceptedSeed(string name);
+
+    /// Adds `seed` to `_seeds` behind every seed whose value packs to no more than `size`.
+    function _insertSeed(
+        uint256 seed,
+        uint256 size
+    ) internal {
+        _seeds.push(seed);
+        _sizes.push(size);
+        uint256 at = _seeds.length - 1;
+        while (at > 0 && _sizes[at - 1] > size) {
+            _seeds[at] = _seeds[at - 1];
+            _sizes[at] = _sizes[at - 1];
+            --at;
+        }
+        _seeds[at] = seed;
+        _sizes[at] = size;
+    }
 
     /// Fills `_seeds` from the file an earlier run kept, and says whether there was one.
     function _loadSeeds(
@@ -104,6 +126,46 @@ abstract contract TeleporterMessageV2FuzzBase is Test {
         vm.writeFile(_seedsPath(name), string.concat(list, "]"));
     }
 
+    /// Notes that the run of `seed` has started. A run that finishes takes the note back, so one
+    /// that is left is a run that failed.
+    function _markFailed(
+        string memory name,
+        uint256 seed
+    ) internal {
+        vm.createDir(_failuresDir(name), true);
+        vm.writeFile(string.concat(_failuresDir(name), "/", vm.toString(seed)), "");
+    }
+
+    /// Takes back the note of `_markFailed`, because the run of `seed` finished. Runs can overlap,
+    /// and so can two of the same seed, which end the same way since a run only depends on its
+    /// seed. The other may have taken the note back already, and that is fine.
+    function _clearFailed(
+        string memory name,
+        uint256 seed
+    ) internal {
+        string memory path = string.concat(_failuresDir(name), "/", vm.toString(seed));
+        // solhint-disable-next-line avoid-low-level-calls
+        (bool removed,) = address(vm).call(abi.encodeCall(VmSafe.removeFile, (path)));
+        if (!removed) {
+            return;
+        }
+    }
+
+    /// The seeds of the runs that failed, whichever run of this machine they come from.
+    function _failedSeeds(
+        string memory name
+    ) internal view returns (uint256[] memory seeds) {
+        if (!vm.exists(_failuresDir(name))) {
+            return seeds;
+        }
+        VmSafe.DirEntry[] memory entries = vm.readDir(_failuresDir(name));
+        seeds = new uint256[](entries.length);
+        for (uint256 i; i < entries.length; ++i) {
+            string[] memory parts = vm.split(entries[i].path, "/");
+            seeds[i] = vm.parseUint(parts[parts.length - 1]);
+        }
+    }
+
     /// Where the seeds of the test contract `name` are kept. The name of the file has a hash of
     /// the harness, which holds the factory, `pack` and `unpack`, and of the number of attempts,
     /// so a change to any of them starts from scratch.
@@ -114,6 +176,14 @@ abstract contract TeleporterMessageV2FuzzBase is Test {
             abi.encodePacked(type(TeleporterMessageV2FuzzHarness).creationCode, FIXTURE_ATTEMPTS)
         );
         return string.concat("cache/fuzz-seeds/", name, ".", vm.toString(key), ".json");
+    }
+
+    /// Where the failures of the test contract `name` are kept, as one empty file for each seed.
+    /// They are for debugging on one machine, so they are not part of the repository.
+    function _failuresDir(
+        string memory name
+    ) internal pure returns (string memory) {
+        return string.concat("cache/fuzz-failures/", name);
     }
 
     /// A revert with no data comes from a generated `assert` that rejects the value, which
@@ -135,18 +205,32 @@ abstract contract TeleporterMessageV2FuzzBase is Test {
 contract TeleporterMessageV2TeleporterV2ParsingTeleporterMessageV2FuzzTest is
     TeleporterMessageV2FuzzBase
 {
+    string public constant TEST_NAME =
+        "TeleporterMessageV2TeleporterV2ParsingTeleporterMessageV2FuzzTest";
+
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
     /// The seeds are kept for the next run, unless the code that decides them has changed.
+    ///
+    /// First it runs again every seed that failed on this machine and has not passed since, so
+    /// that a failure is met before the fuzzer looks for anything new, and a test that still
+    /// fails stops here with its own revert. This is `setUp` and not a test of its own because
+    /// the tests of a contract run at the same time, and a second test would see, and clear, the
+    /// notes of the runs of the first. The seeds are kept under `cache/fuzz-failures`, which is
+    /// not part of the repository, and one leaves once it passes.
     function setUp() public {
-        if (_loadSeeds("TeleporterMessageV2TeleporterV2ParsingTeleporterMessageV2FuzzTest")) {
+        uint256[] memory failed = _failedSeeds(TEST_NAME);
+        for (uint256 i; i < failed.length; ++i) {
+            _roundTrip(failed[i]);
+        }
+        if (_loadSeeds(TEST_NAME)) {
             return;
         }
         for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
             try _harness.fixtureTeleporterV2ParsingTeleporterMessageV2(seed) returns (
-                bytes memory
+                bytes memory, uint256 size
             ) {
-                _seeds.push(seed);
+                _insertSeed(seed, size);
             } catch (bytes memory reason) {
                 _skipRejection(reason);
             }
@@ -154,18 +238,28 @@ contract TeleporterMessageV2TeleporterV2ParsingTeleporterMessageV2FuzzTest is
         if (_seeds.length == 0) {
             revert NoAcceptedSeed("TeleporterMessageV2");
         }
-        _storeSeeds("TeleporterMessageV2TeleporterV2ParsingTeleporterMessageV2FuzzTest");
+        _storeSeeds(TEST_NAME);
     }
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
-    /// the run is the round trip and nothing else.
+    /// the run is the round trip and nothing else. `pick` is an index into the seeds, which are
+    /// ordered by size, so the shrinker, which only gets part of the way, still heads for smaller
+    /// values.
     function testFuzzRoundTrip(
         uint256 pick
     ) public {
-        // Rebuilding the value is not what is being measured.
+        _roundTrip(_seeds[pick % _seeds.length]);
+    }
+
+    /// The round trip of the value of `seed`. The seed is noted as failed for as long as the run
+    /// takes, so a run that reverts leaves it behind for `setUp` to run again.
+    function _roundTrip(
+        uint256 seed
+    ) internal {
+        // Rebuilding the value and keeping the note are not what is being measured.
         vm.pauseGasMetering();
-        bytes memory fixture =
-            _harness.fixtureTeleporterV2ParsingTeleporterMessageV2(_seeds[pick % _seeds.length]);
+        _markFailed(TEST_NAME, seed);
+        (bytes memory fixture,) = _harness.fixtureTeleporterV2ParsingTeleporterMessageV2(seed);
         TeleporterMessageV2 memory built = abi.decode(fixture, (TeleporterMessageV2));
         vm.resumeGasMetering();
 
@@ -176,6 +270,12 @@ contract TeleporterMessageV2TeleporterV2ParsingTeleporterMessageV2FuzzTest is
         assertEq(read, packed.length);
         assertEq(_harness.callPackTeleporterV2ParsingTeleporterMessageV2(unpacked), packed);
         assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+
+        // An assertion that records a failure instead of reverting would get here too.
+        if (!failed()) {
+            vm.pauseGasMetering();
+            _clearFailed(TEST_NAME, seed);
+        }
     }
 }
 
@@ -184,18 +284,32 @@ contract TeleporterMessageV2TeleporterV2ParsingTeleporterMessageV2FuzzTest is
 contract TeleporterMessageV2TeleporterV2ParsingTeleporterICMMessageFuzzTest is
     TeleporterMessageV2FuzzBase
 {
+    string public constant TEST_NAME =
+        "TeleporterMessageV2TeleporterV2ParsingTeleporterICMMessageFuzzTest";
+
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
     /// The seeds are kept for the next run, unless the code that decides them has changed.
+    ///
+    /// First it runs again every seed that failed on this machine and has not passed since, so
+    /// that a failure is met before the fuzzer looks for anything new, and a test that still
+    /// fails stops here with its own revert. This is `setUp` and not a test of its own because
+    /// the tests of a contract run at the same time, and a second test would see, and clear, the
+    /// notes of the runs of the first. The seeds are kept under `cache/fuzz-failures`, which is
+    /// not part of the repository, and one leaves once it passes.
     function setUp() public {
-        if (_loadSeeds("TeleporterMessageV2TeleporterV2ParsingTeleporterICMMessageFuzzTest")) {
+        uint256[] memory failed = _failedSeeds(TEST_NAME);
+        for (uint256 i; i < failed.length; ++i) {
+            _roundTrip(failed[i]);
+        }
+        if (_loadSeeds(TEST_NAME)) {
             return;
         }
         for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
             try _harness.fixtureTeleporterV2ParsingTeleporterICMMessage(seed) returns (
-                bytes memory
+                bytes memory, uint256 size
             ) {
-                _seeds.push(seed);
+                _insertSeed(seed, size);
             } catch (bytes memory reason) {
                 _skipRejection(reason);
             }
@@ -203,18 +317,28 @@ contract TeleporterMessageV2TeleporterV2ParsingTeleporterICMMessageFuzzTest is
         if (_seeds.length == 0) {
             revert NoAcceptedSeed("TeleporterICMMessage");
         }
-        _storeSeeds("TeleporterMessageV2TeleporterV2ParsingTeleporterICMMessageFuzzTest");
+        _storeSeeds(TEST_NAME);
     }
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
-    /// the run is the round trip and nothing else.
+    /// the run is the round trip and nothing else. `pick` is an index into the seeds, which are
+    /// ordered by size, so the shrinker, which only gets part of the way, still heads for smaller
+    /// values.
     function testFuzzRoundTrip(
         uint256 pick
     ) public {
-        // Rebuilding the value is not what is being measured.
+        _roundTrip(_seeds[pick % _seeds.length]);
+    }
+
+    /// The round trip of the value of `seed`. The seed is noted as failed for as long as the run
+    /// takes, so a run that reverts leaves it behind for `setUp` to run again.
+    function _roundTrip(
+        uint256 seed
+    ) internal {
+        // Rebuilding the value and keeping the note are not what is being measured.
         vm.pauseGasMetering();
-        bytes memory fixture =
-            _harness.fixtureTeleporterV2ParsingTeleporterICMMessage(_seeds[pick % _seeds.length]);
+        _markFailed(TEST_NAME, seed);
+        (bytes memory fixture,) = _harness.fixtureTeleporterV2ParsingTeleporterICMMessage(seed);
         TeleporterICMMessage memory built = abi.decode(fixture, (TeleporterICMMessage));
         vm.resumeGasMetering();
 
@@ -225,5 +349,11 @@ contract TeleporterMessageV2TeleporterV2ParsingTeleporterICMMessageFuzzTest is
         assertEq(read, packed.length);
         assertEq(_harness.callPackTeleporterV2ParsingTeleporterICMMessage(unpacked), packed);
         assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+
+        // An assertion that records a failure instead of reverting would get here too.
+        if (!failed()) {
+            vm.pauseGasMetering();
+            _clearFailed(TEST_NAME, seed);
+        }
     }
 }

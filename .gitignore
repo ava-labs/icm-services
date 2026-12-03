@@ -22,6 +22,9 @@ osxcross/
 # Forge output files
 out/
 forge-cache/
+# Local to one machine, written by the generated fuzz tests. Already covered by cache/ above.
+forge-cache/fuzz-seeds/
+forge-cache/fuzz-failures/
 target/
 bin/
 

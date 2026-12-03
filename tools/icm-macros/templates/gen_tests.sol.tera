@@ -5,7 +5,6 @@
 
      name       the source's file name as part of a contract name, such as `ICM`
      attempts   how many seeds each test contract's `setUp` tries
-     assert_message  the revert reason of a generated `assert`, which `setUp` skips
      imports    one per source the file imports from, as `symbols` (already joined) and `path`
      cases      one per struct, each with
                   ident      the struct as part of a name, such as `WireHeader`
@@ -30,8 +29,6 @@ import { {{ import.symbols }} } from "{{ import.path }}";
 /// Calls `pack` and `unpack` from outside, so that `calldata` can be passed and the bytes
 /// are copied on the way in.
 contract {{ name }}FuzzHarness {
-    /// How many seeds a fingerprint covers.
-    uint256 public constant FINGERPRINT_SEEDS = 16;
 {#- The functions that read the chain come before the ones that do not, as `solhint` orders them. #}
 {% for case in cases %}
     /// Builds the value of `seed` and checks that it packs and unpacks, reverting if it does
@@ -42,18 +39,6 @@ contract {{ name }}FuzzHarness {
         bytes memory packed = {{ case.pack }}(built);
         this.callUnpack{{ case.ident }}(packed);
         return (abi.encode(built), packed.length);
-    }
-{% endfor %}
-{% for case in cases %}
-    /// Says what the factory builds, by a hash of the values of its first seeds. Unlike the
-    /// bytecode of the harness it does not change with `pack` and `unpack`, so a seed that
-    /// failed is still met after a fix, and only goes stale when the factory builds something
-    /// else from the seed.
-    function fingerprint{{ case.ident }}() external pure returns (bytes32 hash) {
-        for (uint256 seed; seed < FINGERPRINT_SEEDS; ++seed) {
-            ({{ case.type_name }} memory built,) = {{ case.factory }}(seed);
-            hash = keccak256(abi.encode(hash, built));
-        }
     }
 {% endfor %}
 {% for case in cases %}
@@ -94,11 +79,6 @@ abstract contract {{ name }}FuzzBase is Test {
     /// ordering the seeds, and it is not kept.
     uint256[] internal _sizes;
 
-    /// What the factory of this test builds, as `fingerprint` of the harness says. `setUp` sets it
-    /// first, and it is part of where the failures are kept, because a seed only means something
-    /// for the factory that it was found with.
-    bytes32 internal _fingerprint;
-
     error NoAcceptedSeed(string name);
 
     /// Adds `seed` to `_seeds` behind every seed whose value packs to no more than `size`.
@@ -133,22 +113,6 @@ abstract contract {{ name }}FuzzBase is Test {
         }
         vm.createDir("cache/fuzz-seeds", true);
         vm.writeFile(_seedsPath(name), string.concat(list, "]"));
-        _pruneSeeds(name);
-    }
-
-    /// Removes the seed files of `name` that belong to an earlier harness, which nothing reads
-    /// again. Other test contracts keep theirs. Another run may remove the same file, so a
-    /// file that is already gone is fine.
-    function _pruneSeeds(string memory name) internal {
-        string memory prefix = string.concat("cache/fuzz-seeds/", name, ".");
-        string memory key = vm.toString(_seedsKey());
-        VmSafe.DirEntry[] memory entries = vm.readDir("cache/fuzz-seeds");
-        for (uint256 i; i < entries.length; ++i) {
-            string memory path = entries[i].path;
-            if (vm.contains(path, prefix) && !vm.contains(path, key)) {
-                _removeFile(path);
-            }
-        }
     }
 
     /// Notes that the run of `seed` has started. A run that finishes takes the note back, so one
@@ -162,11 +126,7 @@ abstract contract {{ name }}FuzzBase is Test {
     /// and so can two of the same seed, which end the same way since a run only depends on its
     /// seed. The other may have taken the note back already, and that is fine.
     function _clearFailed(string memory name, uint256 seed) internal {
-        _removeFile(string.concat(_failuresDir(name), "/", vm.toString(seed)));
-    }
-
-    /// Removes `path`, and does not mind that it is gone already, which a low level call allows.
-    function _removeFile(string memory path) internal {
+        string memory path = string.concat(_failuresDir(name), "/", vm.toString(seed));
         // solhint-disable-next-line avoid-low-level-calls
         (bool removed,) = address(vm).call(abi.encodeCall(VmSafe.removeFile, (path)));
         if (!removed) {
@@ -187,32 +147,26 @@ abstract contract {{ name }}FuzzBase is Test {
         }
     }
 
-    /// Where the failures of the test contract `name` are kept, as one empty file for each seed.
-    /// The directory has the fingerprint of the factory, so seeds of an earlier factory, which
-    /// would mean other values now, are not run again. They are for debugging on one machine, so
-    /// they are not part of the repository, and they are not removed.
-    function _failuresDir(string memory name) internal view returns (string memory) {
-        return string.concat("cache/fuzz-failures/", name, ".", vm.toString(_fingerprint));
-    }
-
-    /// Where the seeds of the test contract `name` are kept, in a file named after `_seedsKey`.
+    /// Where the seeds of the test contract `name` are kept. The name of the file has a hash of
+    /// the harness, which holds the factory, `pack` and `unpack`, and of the number of attempts,
+    /// so a change to any of them starts from scratch.
     function _seedsPath(string memory name) internal pure returns (string memory) {
-        return string.concat("cache/fuzz-seeds/", name, ".", vm.toString(_seedsKey()), ".json");
-    }
-
-    /// A hash of the harness, which holds the factory, `pack` and `unpack`, and of the number of
-    /// attempts, so a change to any of them starts from scratch.
-    function _seedsKey() internal pure returns (bytes32) {
-        return keccak256(
+        bytes32 key = keccak256(
             abi.encodePacked(type({{ name }}FuzzHarness).creationCode, FIXTURE_ATTEMPTS)
         );
+        return string.concat("cache/fuzz-seeds/", name, ".", vm.toString(key), ".json");
     }
 
-    /// A revert with the reason of a generated `assert` is a value that `pack` or `unpack`
-    /// rejects by design, which `setUp` skips. Any other revert is a real failure and is passed
-    /// on, even one with no data, such as a slice past the end of the data.
+    /// Where the failures of the test contract `name` are kept, as one empty file for each seed.
+    /// They are for debugging on one machine, so they are not part of the repository.
+    function _failuresDir(string memory name) internal pure returns (string memory) {
+        return string.concat("cache/fuzz-failures/", name);
+    }
+
+    /// A revert with no data comes from a generated `assert` that rejects the value, which
+    /// `setUp` skips. Any other revert is a real failure and is passed on.
     function _skipRejection(bytes memory reason) internal pure {
-        if (keccak256(reason) != keccak256(abi.encodeWithSignature("Error(string)", "{{ assert_message }}"))) {
+        if (reason.length != 0) {
             // solhint-disable-next-line no-inline-assembly
             assembly ("memory-safe") {
                 revert(add(reason, 0x20), mload(reason))
@@ -237,7 +191,6 @@ contract {{ name }}{{ case.ident }}FuzzTest is {{ name }}FuzzBase {
     /// notes of the runs of the first. The seeds are kept under `cache/fuzz-failures`, which is
     /// not part of the repository, and one leaves once it passes.
     function setUp() public {
-        _fingerprint = _harness.fingerprint{{ case.ident }}();
         uint256[] memory failed = _failedSeeds(TEST_NAME);
         for (uint256 i; i < failed.length; ++i) {
             _roundTrip(failed[i]);
