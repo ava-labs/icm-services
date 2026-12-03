@@ -4481,9 +4481,11 @@ name = "icm-macros"
 version = "0.1.0"
 dependencies = [
  "eyre",
+ "forge-fmt",
  "foundry-compilers",
  "reforge",
  "solar-compiler",
+ "toml",
 ]
 
 [[package]]
