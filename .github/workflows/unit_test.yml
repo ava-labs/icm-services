@@ -34,6 +34,14 @@ jobs:
       - name: Setup reforge
         uses: ./.github/actions/setup-reforge
 
+      # File names carry a hash of the harness, so stale entries are never used.
+      - name: Cache fuzz test seeds
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: cache/fuzz-seeds
+          key: ${{ runner.os }}-fuzz-seeds-${{ hashFiles('icm-contracts/**/*.sol', 'icm-macros/templates/**') }}
+          restore-keys: ${{ runner.os }}-fuzz-seeds-
+
       - name: Run Avalanche unit tests
         run: |
           export PATH=$PATH:$HOME/.foundry/bin:$HOME/.local/bin
@@ -48,6 +56,18 @@ jobs:
         run: |
           export PATH=$PATH:$HOME/.foundry/bin:$HOME/.local/bin
           FOUNDRY_PROFILE=common reforge test -vvv
+
+      - name: Fail if generated fuzz tests are out of date
+        run: |
+          # Macro expansion rewrites the generated tests during the runs above. git diff
+          # alone ignores untracked files, so a newly generated file that was never
+          # committed would pass. git status covers modified, deleted and untracked files.
+          if [ -n "$(git status --porcelain -uall -- '*/tests/generated/*')" ]; then
+            git status --short -uall -- '*/tests/generated/*'
+            git --no-pager diff -- '*/tests/generated/*'
+            echo 'Generated fuzz tests are out of date. Run FOUNDRY_PROFILE=<profile> reforge test (twice if a file is new) and commit the results.'
+            exit 1
+          fi
 
   unit_tests:
     name: Unit tests
