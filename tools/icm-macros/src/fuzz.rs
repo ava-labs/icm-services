@@ -25,6 +25,7 @@
 //! does not exist is reported by `solc`, against that annotation.
 
 mod builder;
+mod gen_tests;
 mod hooks;
 
 use std::collections::HashSet;
@@ -34,6 +35,7 @@ use solar::sema::Gcx;
 use solar::sema::hir::{ContractId, StructId};
 
 use builder::{Call, Emitter, FactoryName, FactoryNames, fuzz_fn_name};
+pub use gen_tests::derive_fuzz_tests_with;
 pub use hooks::FieldArgs;
 
 use crate::common::{insertion_point, trigger_location};
@@ -72,7 +74,7 @@ pub fn derive_fuzz_with(
     ctx: &Gcx,
     data: &mut PreprocessingData<'_>,
     state: &PackState,
-) -> foundry_compilers::error::Result<()> {
+) -> foundry_compilers::error::Result<Vec<StructId>> {
     // Factories are named after the pack function of their struct, so that a `name` override on
     // `#[pack]` keeps them apart too. A factory calls the ones of the structs it contains, so
     // every name has to be known before any emitter is built.
@@ -118,14 +120,15 @@ pub fn derive_fuzz_with(
 type Candidate<'a, 'hir> = (StructId, Option<ContractId>, Emitter<'a, 'hir>);
 
 /// Inserts the factory of every candidate in `buildable`, and reports on stderr the ones that are
-/// not, with the struct that is in their way.
+/// not, with the struct that is in their way. Returns the structs that got one.
 fn emit_factories(
     ctx: &Gcx,
     data: &mut PreprocessingData<'_>,
     candidates: Vec<Candidate<'_, '_>>,
     buildable: &HashSet<StructId>,
     fn_names: &FactoryNames,
-) -> foundry_compilers::error::Result<()> {
+) -> foundry_compilers::error::Result<Vec<StructId>> {
+    let mut emitted = Vec::new();
     for (id, placed_in, emitter) in candidates {
         let struct_def = ctx.hir.strukt(id);
         if !buildable.contains(&id) {
@@ -185,8 +188,9 @@ fn emit_factories(
                     .map_err(foundry_compilers::error::SolcError::msg)?;
             }
         }
+        emitted.push(id);
     }
-    Ok(())
+    Ok(emitted)
 }
 
 /// The candidates that can get a factory: those whose calls all go to candidates that can.
