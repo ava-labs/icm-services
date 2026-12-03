@@ -15,7 +15,7 @@ on:
       - 'scripts/install_foundry.sh'
       - 'foundry.toml'
       - '.github/workflows/icm_macros.yml'
-      - '.github/actions/setup-reforge/**'
+      - '.github/actions/**'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -119,8 +119,8 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-      - name: Install Foundry
-        run: ./scripts/install_foundry.sh
+      - name: Setup Foundry
+        uses: ./.github/actions/setup-foundry
 
       - name: Setup reforge
         uses: ./.github/actions/setup-reforge
