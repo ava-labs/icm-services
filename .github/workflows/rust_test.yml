@@ -3,11 +3,11 @@ name: Rust tests for zk-proofs-gen
 on:
   push:
     paths:
-      - "scripts/tools/zk-proofs-gen/**"
+      - "tools/zk-proofs-gen/**"
       - ".github/workflows/rust_test.yml"
   pull_request:
     paths:
-      - "scripts/tools/zk-proofs-gen/**"
+      - "tools/zk-proofs-gen/**"
       - ".github/workflows/rust_test.yml"
 
 # Jobs get no token permissions by default; each job declares the ones it needs.
@@ -21,7 +21,7 @@ jobs:
       contents: read
     defaults:
       run:
-        working-directory: scripts/tools/zk-proofs-gen
+        working-directory: tools/zk-proofs-gen
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,7 +41,7 @@ jobs:
       contents: read
     defaults:
       run:
-        working-directory: scripts/tools/zk-proofs-gen
+        working-directory: tools/zk-proofs-gen
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,7 +50,7 @@ jobs:
         run: rustup toolchain install $(cat nightly-toolchain) --component clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: scripts/tools/zk-proofs-gen -> target
+          workspaces: tools/zk-proofs-gen -> target
       # Excluded crates (see Makefile):
       #   zk-valset-program — targets the zkVM, not native
       #   zk-valset-prover  — build.rs requires the SP1 toolchain
@@ -63,7 +63,7 @@ jobs:
       contents: read
     defaults:
       run:
-        working-directory: scripts/tools/zk-proofs-gen
+        working-directory: tools/zk-proofs-gen
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,6 +75,6 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: scripts/tools/zk-proofs-gen -> target
+          workspaces: tools/zk-proofs-gen -> target
           
       - run: cargo test --release -p merkle-sig-verification

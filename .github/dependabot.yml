@@ -50,8 +50,8 @@ updates:
           - "*"
   - package-ecosystem: "cargo"
     directories:
-      - "/icm-macros"
-      - "/scripts/tools/zk-proofs-gen"
+      - "/tools/icm-macros"
+      - "/tools/zk-proofs-gen"
     schedule:
       interval: "weekly"
     cooldown:
