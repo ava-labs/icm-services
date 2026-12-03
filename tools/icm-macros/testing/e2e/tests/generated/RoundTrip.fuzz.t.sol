@@ -167,197 +167,54 @@ contract RoundTripFuzzHarness {
     }
 }
 
-/// Round trip tests for every struct that has both `pack` and `unpack`.
+/// What the round trip tests of the structs in this file share.
 ///
-/// `setUp` tries seeds with each struct's factory and keeps the ones whose value pack and
-/// unpack accept, so a test only ever runs on a value that is accepted. Every run is then a
-/// complete round trip. The value is rebuilt from its seed with gas metering paused, so the
-/// gas of a test is the gas of `pack`, `unpack` and the checks.
-contract RoundTripFuzzTest is Test {
-    /// How many seeds `setUp` tries for each struct.
+/// Each struct has a test contract of its own, because `setUp` runs before every test and
+/// should only build what that test uses.
+abstract contract RoundTripFuzzBase is Test {
+    /// How many seeds `setUp` tries.
     uint256 public constant FIXTURE_ATTEMPTS = 256;
 
     RoundTripFuzzHarness internal _harness = new RoundTripFuzzHarness();
 
-    /// The seeds that gave a value `setUp` found accepted, by the name of the struct.
-    mapping(string => uint256[]) internal _seeds;
+    /// The seeds that gave a value `setUp` found accepted.
+    uint256[] internal _seeds;
 
     error NoAcceptedSeed(string name);
 
-    function setUp() public {
-        for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
-            try _harness.fixturePrimitives(seed) returns (bytes memory) {
-                _seeds["Primitives"].push(seed);
-            } catch (bytes memory reason) {
-                _skipRejection(reason);
-            }
+    /// Fills `_seeds` from the file an earlier run kept, and says whether there was one.
+    function _loadSeeds(
+        string memory name
+    ) internal returns (bool) {
+        string memory path = _seedsPath(name);
+        if (!vm.exists(path)) {
+            return false;
         }
-        if (_seeds["Primitives"].length == 0) {
-            revert NoAcceptedSeed("Primitives");
-        }
-
-        for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
-            try _harness.fixtureSizes(seed) returns (bytes memory) {
-                _seeds["Sizes"].push(seed);
-            } catch (bytes memory reason) {
-                _skipRejection(reason);
-            }
-        }
-        if (_seeds["Sizes"].length == 0) {
-            revert NoAcceptedSeed("Sizes");
-        }
-
-        for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
-            try _harness.fixtureX(seed) returns (bytes memory) {
-                _seeds["x"].push(seed);
-            } catch (bytes memory reason) {
-                _skipRejection(reason);
-            }
-        }
-        if (_seeds["x"].length == 0) {
-            revert NoAcceptedSeed("x");
-        }
-
-        for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
-            try _harness.fixtureAwkward(seed) returns (bytes memory) {
-                _seeds["Awkward"].push(seed);
-            } catch (bytes memory reason) {
-                _skipRejection(reason);
-            }
-        }
-        if (_seeds["Awkward"].length == 0) {
-            revert NoAcceptedSeed("Awkward");
-        }
-
-        for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
-            try _harness.fixtureRoundTripOtherPrimitives(seed) returns (bytes memory) {
-                _seeds["RoundTrip.OtherPrimitives"].push(seed);
-            } catch (bytes memory reason) {
-                _skipRejection(reason);
-            }
-        }
-        if (_seeds["RoundTrip.OtherPrimitives"].length == 0) {
-            revert NoAcceptedSeed("RoundTrip.OtherPrimitives");
-        }
-
-        for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
-            try _harness.fixtureRoundTripSizes(seed) returns (bytes memory) {
-                _seeds["RoundTrip.Sizes"].push(seed);
-            } catch (bytes memory reason) {
-                _skipRejection(reason);
-            }
-        }
-        if (_seeds["RoundTrip.Sizes"].length == 0) {
-            revert NoAcceptedSeed("RoundTrip.Sizes");
-        }
+        _seeds = vm.parseJsonUintArray(vm.readFile(path), "$");
+        return true;
     }
 
-    function testFuzzRoundTripPrimitives(
-        uint256 pick
-    ) public {
-        // Rebuilding the value is not what is being measured.
-        vm.pauseGasMetering();
-        uint256[] storage seeds = _seeds["Primitives"];
-        bytes memory fixture = _harness.fixturePrimitives(seeds[pick % seeds.length]);
-        Primitives memory built = abi.decode(fixture, (Primitives));
-        vm.resumeGasMetering();
-
-        bytes memory packed = _harness.callPackPrimitives(built);
-        (uint256 read, Primitives memory unpacked) = _harness.callUnpackPrimitives(packed);
-
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackPrimitives(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+    /// Keeps `_seeds` for the next run.
+    function _storeSeeds(
+        string memory name
+    ) internal {
+        string memory list = "[";
+        for (uint256 i; i < _seeds.length; ++i) {
+            list = string.concat(list, i == 0 ? "" : ",", vm.toString(_seeds[i]));
+        }
+        vm.createDir("cache/fuzz-seeds", true);
+        vm.writeFile(_seedsPath(name), string.concat(list, "]"));
     }
 
-    function testFuzzRoundTripSizes(
-        uint256 pick
-    ) public {
-        // Rebuilding the value is not what is being measured.
-        vm.pauseGasMetering();
-        uint256[] storage seeds = _seeds["Sizes"];
-        bytes memory fixture = _harness.fixtureSizes(seeds[pick % seeds.length]);
-        Sizes memory built = abi.decode(fixture, (Sizes));
-        vm.resumeGasMetering();
-
-        bytes memory packed = _harness.callPackSizes(built);
-        (uint256 read, Sizes memory unpacked) = _harness.callUnpackSizes(packed);
-
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackSizes(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
-    }
-
-    function testFuzzRoundTripX(
-        uint256 pick
-    ) public {
-        // Rebuilding the value is not what is being measured.
-        vm.pauseGasMetering();
-        uint256[] storage seeds = _seeds["x"];
-        bytes memory fixture = _harness.fixtureX(seeds[pick % seeds.length]);
-        x memory built = abi.decode(fixture, (x));
-        vm.resumeGasMetering();
-
-        bytes memory packed = _harness.callPackX(built);
-        (uint256 read, x memory unpacked) = _harness.callUnpackX(packed);
-
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackX(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
-    }
-
-    function testFuzzRoundTripAwkward(
-        uint256 pick
-    ) public {
-        // Rebuilding the value is not what is being measured.
-        vm.pauseGasMetering();
-        uint256[] storage seeds = _seeds["Awkward"];
-        bytes memory fixture = _harness.fixtureAwkward(seeds[pick % seeds.length]);
-        Awkward memory built = abi.decode(fixture, (Awkward));
-        vm.resumeGasMetering();
-
-        bytes memory packed = _harness.callPackAwkward(built);
-        (uint256 read, Awkward memory unpacked) = _harness.callUnpackAwkward(packed);
-
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackAwkward(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
-    }
-
-    function testFuzzRoundTripRoundTripOtherPrimitives(
-        uint256 pick
-    ) public {
-        // Rebuilding the value is not what is being measured.
-        vm.pauseGasMetering();
-        uint256[] storage seeds = _seeds["RoundTrip.OtherPrimitives"];
-        bytes memory fixture = _harness.fixtureRoundTripOtherPrimitives(seeds[pick % seeds.length]);
-        RoundTrip.OtherPrimitives memory built = abi.decode(fixture, (RoundTrip.OtherPrimitives));
-        vm.resumeGasMetering();
-
-        bytes memory packed = _harness.callPackRoundTripOtherPrimitives(built);
-        (uint256 read, RoundTrip.OtherPrimitives memory unpacked) =
-            _harness.callUnpackRoundTripOtherPrimitives(packed);
-
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackRoundTripOtherPrimitives(unpacked), packed);
-    }
-
-    function testFuzzRoundTripRoundTripSizes(
-        uint256 pick
-    ) public {
-        // Rebuilding the value is not what is being measured.
-        vm.pauseGasMetering();
-        uint256[] storage seeds = _seeds["RoundTrip.Sizes"];
-        bytes memory fixture = _harness.fixtureRoundTripSizes(seeds[pick % seeds.length]);
-        RoundTrip.Sizes memory built = abi.decode(fixture, (RoundTrip.Sizes));
-        vm.resumeGasMetering();
-
-        bytes memory packed = _harness.callPackRoundTripSizes(built);
-        (uint256 read, RoundTrip.Sizes memory unpacked) = _harness.callUnpackRoundTripSizes(packed);
-
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackRoundTripSizes(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+    /// Where the seeds of the test contract `name` are kept. The name of the file has a hash of
+    /// the harness, which holds the factory, `pack` and `unpack`, and of the number of attempts,
+    /// so a change to any of them starts from scratch.
+    function _seedsPath(
+        string memory name
+    ) internal pure returns (string memory) {
+        bytes32 key =
+            keccak256(abi.encodePacked(type(RoundTripFuzzHarness).creationCode, FIXTURE_ATTEMPTS));
+        return string.concat("cache/fuzz-seeds/", name, ".", vm.toString(key), ".json");
     }
 
     /// A revert with no data comes from a generated `assert` that rejects the value, which
@@ -371,5 +228,264 @@ contract RoundTripFuzzTest is Test {
                 revert(add(reason, 0x20), mload(reason))
             }
         }
+    }
+}
+
+/// Round trip test of `Primitives`. The value is rebuilt from its seed with gas metering
+/// paused, so the gas of the test is the gas of `pack`, `unpack` and the checks.
+contract RoundTripPrimitivesFuzzTest is RoundTripFuzzBase {
+    /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
+    /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
+    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    function setUp() public {
+        if (_loadSeeds("RoundTripPrimitivesFuzzTest")) {
+            return;
+        }
+        for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
+            try _harness.fixturePrimitives(seed) returns (bytes memory) {
+                _seeds.push(seed);
+            } catch (bytes memory reason) {
+                _skipRejection(reason);
+            }
+        }
+        if (_seeds.length == 0) {
+            revert NoAcceptedSeed("Primitives");
+        }
+        _storeSeeds("RoundTripPrimitivesFuzzTest");
+    }
+
+    /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
+    /// the run is the round trip and nothing else.
+    function testFuzzRoundTrip(
+        uint256 pick
+    ) public {
+        // Rebuilding the value is not what is being measured.
+        vm.pauseGasMetering();
+        bytes memory fixture = _harness.fixturePrimitives(_seeds[pick % _seeds.length]);
+        Primitives memory built = abi.decode(fixture, (Primitives));
+        vm.resumeGasMetering();
+
+        bytes memory packed = _harness.callPackPrimitives(built);
+        (uint256 read, Primitives memory unpacked) = _harness.callUnpackPrimitives(packed);
+
+        assertEq(read, packed.length);
+        assertEq(_harness.callPackPrimitives(unpacked), packed);
+        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+    }
+}
+
+/// Round trip test of `Sizes`. The value is rebuilt from its seed with gas metering
+/// paused, so the gas of the test is the gas of `pack`, `unpack` and the checks.
+contract RoundTripSizesFuzzTest is RoundTripFuzzBase {
+    /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
+    /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
+    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    function setUp() public {
+        if (_loadSeeds("RoundTripSizesFuzzTest")) {
+            return;
+        }
+        for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
+            try _harness.fixtureSizes(seed) returns (bytes memory) {
+                _seeds.push(seed);
+            } catch (bytes memory reason) {
+                _skipRejection(reason);
+            }
+        }
+        if (_seeds.length == 0) {
+            revert NoAcceptedSeed("Sizes");
+        }
+        _storeSeeds("RoundTripSizesFuzzTest");
+    }
+
+    /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
+    /// the run is the round trip and nothing else.
+    function testFuzzRoundTrip(
+        uint256 pick
+    ) public {
+        // Rebuilding the value is not what is being measured.
+        vm.pauseGasMetering();
+        bytes memory fixture = _harness.fixtureSizes(_seeds[pick % _seeds.length]);
+        Sizes memory built = abi.decode(fixture, (Sizes));
+        vm.resumeGasMetering();
+
+        bytes memory packed = _harness.callPackSizes(built);
+        (uint256 read, Sizes memory unpacked) = _harness.callUnpackSizes(packed);
+
+        assertEq(read, packed.length);
+        assertEq(_harness.callPackSizes(unpacked), packed);
+        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+    }
+}
+
+/// Round trip test of `x`. The value is rebuilt from its seed with gas metering
+/// paused, so the gas of the test is the gas of `pack`, `unpack` and the checks.
+contract RoundTripXFuzzTest is RoundTripFuzzBase {
+    /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
+    /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
+    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    function setUp() public {
+        if (_loadSeeds("RoundTripXFuzzTest")) {
+            return;
+        }
+        for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
+            try _harness.fixtureX(seed) returns (bytes memory) {
+                _seeds.push(seed);
+            } catch (bytes memory reason) {
+                _skipRejection(reason);
+            }
+        }
+        if (_seeds.length == 0) {
+            revert NoAcceptedSeed("x");
+        }
+        _storeSeeds("RoundTripXFuzzTest");
+    }
+
+    /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
+    /// the run is the round trip and nothing else.
+    function testFuzzRoundTrip(
+        uint256 pick
+    ) public {
+        // Rebuilding the value is not what is being measured.
+        vm.pauseGasMetering();
+        bytes memory fixture = _harness.fixtureX(_seeds[pick % _seeds.length]);
+        x memory built = abi.decode(fixture, (x));
+        vm.resumeGasMetering();
+
+        bytes memory packed = _harness.callPackX(built);
+        (uint256 read, x memory unpacked) = _harness.callUnpackX(packed);
+
+        assertEq(read, packed.length);
+        assertEq(_harness.callPackX(unpacked), packed);
+        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+    }
+}
+
+/// Round trip test of `Awkward`. The value is rebuilt from its seed with gas metering
+/// paused, so the gas of the test is the gas of `pack`, `unpack` and the checks.
+contract RoundTripAwkwardFuzzTest is RoundTripFuzzBase {
+    /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
+    /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
+    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    function setUp() public {
+        if (_loadSeeds("RoundTripAwkwardFuzzTest")) {
+            return;
+        }
+        for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
+            try _harness.fixtureAwkward(seed) returns (bytes memory) {
+                _seeds.push(seed);
+            } catch (bytes memory reason) {
+                _skipRejection(reason);
+            }
+        }
+        if (_seeds.length == 0) {
+            revert NoAcceptedSeed("Awkward");
+        }
+        _storeSeeds("RoundTripAwkwardFuzzTest");
+    }
+
+    /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
+    /// the run is the round trip and nothing else.
+    function testFuzzRoundTrip(
+        uint256 pick
+    ) public {
+        // Rebuilding the value is not what is being measured.
+        vm.pauseGasMetering();
+        bytes memory fixture = _harness.fixtureAwkward(_seeds[pick % _seeds.length]);
+        Awkward memory built = abi.decode(fixture, (Awkward));
+        vm.resumeGasMetering();
+
+        bytes memory packed = _harness.callPackAwkward(built);
+        (uint256 read, Awkward memory unpacked) = _harness.callUnpackAwkward(packed);
+
+        assertEq(read, packed.length);
+        assertEq(_harness.callPackAwkward(unpacked), packed);
+        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+    }
+}
+
+/// Round trip test of `RoundTrip.OtherPrimitives`. The value is rebuilt from its seed with gas metering
+/// paused, so the gas of the test is the gas of `pack`, `unpack` and the checks.
+contract RoundTripRoundTripOtherPrimitivesFuzzTest is RoundTripFuzzBase {
+    /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
+    /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
+    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    function setUp() public {
+        if (_loadSeeds("RoundTripRoundTripOtherPrimitivesFuzzTest")) {
+            return;
+        }
+        for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
+            try _harness.fixtureRoundTripOtherPrimitives(seed) returns (bytes memory) {
+                _seeds.push(seed);
+            } catch (bytes memory reason) {
+                _skipRejection(reason);
+            }
+        }
+        if (_seeds.length == 0) {
+            revert NoAcceptedSeed("RoundTrip.OtherPrimitives");
+        }
+        _storeSeeds("RoundTripRoundTripOtherPrimitivesFuzzTest");
+    }
+
+    /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
+    /// the run is the round trip and nothing else.
+    function testFuzzRoundTrip(
+        uint256 pick
+    ) public {
+        // Rebuilding the value is not what is being measured.
+        vm.pauseGasMetering();
+        bytes memory fixture =
+            _harness.fixtureRoundTripOtherPrimitives(_seeds[pick % _seeds.length]);
+        RoundTrip.OtherPrimitives memory built = abi.decode(fixture, (RoundTrip.OtherPrimitives));
+        vm.resumeGasMetering();
+
+        bytes memory packed = _harness.callPackRoundTripOtherPrimitives(built);
+        (uint256 read, RoundTrip.OtherPrimitives memory unpacked) =
+            _harness.callUnpackRoundTripOtherPrimitives(packed);
+
+        assertEq(read, packed.length);
+        assertEq(_harness.callPackRoundTripOtherPrimitives(unpacked), packed);
+    }
+}
+
+/// Round trip test of `RoundTrip.Sizes`. The value is rebuilt from its seed with gas metering
+/// paused, so the gas of the test is the gas of `pack`, `unpack` and the checks.
+contract RoundTripRoundTripSizesFuzzTest is RoundTripFuzzBase {
+    /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
+    /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
+    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    function setUp() public {
+        if (_loadSeeds("RoundTripRoundTripSizesFuzzTest")) {
+            return;
+        }
+        for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
+            try _harness.fixtureRoundTripSizes(seed) returns (bytes memory) {
+                _seeds.push(seed);
+            } catch (bytes memory reason) {
+                _skipRejection(reason);
+            }
+        }
+        if (_seeds.length == 0) {
+            revert NoAcceptedSeed("RoundTrip.Sizes");
+        }
+        _storeSeeds("RoundTripRoundTripSizesFuzzTest");
+    }
+
+    /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
+    /// the run is the round trip and nothing else.
+    function testFuzzRoundTrip(
+        uint256 pick
+    ) public {
+        // Rebuilding the value is not what is being measured.
+        vm.pauseGasMetering();
+        bytes memory fixture = _harness.fixtureRoundTripSizes(_seeds[pick % _seeds.length]);
+        RoundTrip.Sizes memory built = abi.decode(fixture, (RoundTrip.Sizes));
+        vm.resumeGasMetering();
+
+        bytes memory packed = _harness.callPackRoundTripSizes(built);
+        (uint256 read, RoundTrip.Sizes memory unpacked) = _harness.callUnpackRoundTripSizes(packed);
+
+        assertEq(read, packed.length);
+        assertEq(_harness.callPackRoundTripSizes(unpacked), packed);
+        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
     }
 }
