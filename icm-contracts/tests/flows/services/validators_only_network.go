@@ -4,12 +4,9 @@
 package tests
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"time"
@@ -22,7 +19,6 @@ import (
 	"github.com/ava-labs/avalanchego/utils/units"
 	"github.com/ava-labs/avalanchego/vms/platformvm"
 	"github.com/ava-labs/avalanchego/vms/platformvm/warp"
-	avalancheWarp "github.com/ava-labs/avalanchego/vms/platformvm/warp"
 	"github.com/ava-labs/icm-services/config"
 	"github.com/ava-labs/icm-services/icm-contracts/tests/network"
 	testinfo "github.com/ava-labs/icm-services/icm-contracts/tests/test-info"
@@ -94,18 +90,12 @@ func ValidatorsOnlyNetwork(
 	log.Info("Starting the signature aggregator",
 		zap.String("configPath", signatureAggregatorConfigPath),
 	)
-	signatureAggregatorCancel, readyChan := utils.RunSignatureAggregatorExecutable(
+	signatureAggregatorCancel := utils.StartSignatureAggregator(
 		ctx,
 		log,
 		signatureAggregatorConfigPath,
 		signatureAggregatorConfig,
 	)
-
-	// Wait for signature-aggregator to start up
-	log.Info("Waiting for the signature-aggregator to start up")
-	startupCtx, startupCancel := context.WithTimeout(ctx, 60*time.Second)
-	defer startupCancel()
-	utils.WaitForChannelClose(startupCtx, readyChan)
 
 	cert, err := staking.LoadTLSCertFromFiles(keyPath, certPath)
 	Expect(err).Should(BeNil())
@@ -128,7 +118,7 @@ func ValidatorsOnlyNetwork(
 		fundedKey,
 		fundedAddress,
 	)
-	warpMessage := getWarpMessageFromLog(ctx, log, receipt, l1BInfo)
+	warpMessage := utils.ExtractWarpMessageFromLog(ctx, receipt, l1BInfo.EthClient)
 
 	// Restart l1B and make it private
 	relayerNodeIDSet := set.NewSet[ids.NodeID](1)
@@ -179,38 +169,14 @@ func ValidatorsOnlyNetwork(
 	}
 
 	var sendRequestToAPI = func(success bool) {
-		b, err := json.Marshal(reqBody)
-		Expect(err).Should(BeNil())
-		bodyReader := bytes.NewReader(b)
-
-		req, err := http.NewRequest(http.MethodPost, requestURL, bodyReader)
-		Expect(err).Should(BeNil())
-		req.Header.Set("Content-Type", "application/json")
-
-		res, err := client.Do(req)
-		Expect(err).Should(BeNil())
+		res := utils.PostJSON(&client, requestURL, reqBody)
 
 		if !success {
 			Expect(res.Status).ShouldNot(Equal("200 OK"))
 			return
 		}
 
-		Expect(res.Status).Should(Equal("200 OK"))
-		Expect(res.Header.Get("Content-Type")).Should(Equal("application/json"))
-
-		defer res.Body.Close()
-		body, err := io.ReadAll(res.Body)
-		Expect(err).Should(BeNil())
-
-		var response api.AggregateSignatureResponse
-		err = json.Unmarshal(body, &response)
-		Expect(err).Should(BeNil())
-
-		decodedMessage, err := hex.DecodeString(response.SignedMessage)
-		Expect(err).Should(BeNil())
-
-		signedMessage, err := avalancheWarp.ParseMessage(decodedMessage)
-		Expect(err).Should(BeNil())
+		signedMessage := parseAggregateSignatureResponse(res)
 		Expect(signedMessage.ID()).Should(Equal(warpMessage.ID()))
 
 		bitsetSig, ok := signedMessage.Signature.(*warp.BitSetSignature)
@@ -226,37 +192,20 @@ func ValidatorsOnlyNetwork(
 
 	// start sig-agg again with a floating TLS cert - this should fail
 	log.Info("Starting the signature aggregator with a floating TLS cert")
-	signatureAggregatorCancel, readyChan = utils.RunSignatureAggregatorExecutable(
-		ctx,
-		log,
-		baseConfigPath,
-		baseConfig,
-	)
-
-	// Wait for signature-aggregator to start up
-	log.Info("Waiting for the signature-aggregator to start up")
-	startupCtx, startupCancel = context.WithTimeout(ctx, 60*time.Second)
-	defer startupCancel()
-	utils.WaitForChannelClose(startupCtx, readyChan)
+	signatureAggregatorCancel = utils.StartSignatureAggregator(ctx, log, baseConfigPath, baseConfig)
 
 	sendRequestToAPI(false)
 	signatureAggregatorCancel()
 
 	// start sig-agg again with the same TLS cert
 	log.Info("Starting the signature aggregator with the same TLS cert")
-	signatureAggregatorCancel, readyChan = utils.RunSignatureAggregatorExecutable(
+	signatureAggregatorCancel = utils.StartSignatureAggregator(
 		ctx,
 		log,
 		signatureAggregatorConfigPath,
 		signatureAggregatorConfig,
 	)
 	defer signatureAggregatorCancel()
-
-	// Wait for signature-aggregator to start up
-	log.Info("Waiting for the signature-aggregator to start up")
-	startupCtx, startupCancel = context.WithTimeout(ctx, 60*time.Second)
-	defer startupCancel()
-	utils.WaitForChannelClose(startupCtx, readyChan)
 
 	sendRequestToAPI(true)
 }

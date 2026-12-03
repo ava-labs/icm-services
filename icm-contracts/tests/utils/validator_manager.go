@@ -1121,6 +1121,181 @@ func CompleteDelegatorRemoval(
 	)
 }
 
+// CompleteDelegatorRegistrationOnPChain takes the delegator registration initiated in
+// [initiateReceipt] through to completion. It updates the validator's weight on the P-Chain to
+// [newValidatorWeight], delivers the P-Chain's acknowledgement of that update to the L1, and
+// checks that the staking manager completed the registration. Returns the delegation ID.
+func CompleteDelegatorRegistrationOnPChain(
+	ctx context.Context,
+	signatureAggregator *SignatureAggregator,
+	senderKey *ecdsa.PrivateKey,
+	l1Info testinfo.L1TestInfo,
+	pChainInfo testinfo.L1TestInfo,
+	stakingManagerAddress common.Address,
+	validationID ids.ID,
+	initiateReceipt *types.Receipt,
+	nonce uint64,
+	newValidatorWeight uint64,
+	pchainWallet pwallet.Wallet,
+	networkID uint32,
+) ids.ID {
+	stakingManager, err := istakingmanager.NewIStakingManager(stakingManagerAddress, l1Info.EthClient)
+	Expect(err).Should(BeNil())
+	initRegistrationEvent, err := GetEventFromLogs(
+		initiateReceipt.Logs,
+		stakingManager.ParseInitiatedDelegatorRegistration,
+	)
+	Expect(err).Should(BeNil())
+	delegationID := ids.ID(initRegistrationEvent.DelegationID)
+
+	// Construct an L1ValidatorWeightMessage Warp message from the P-Chain
+	registrationSignedMessage := updateValidatorWeightOnPChain(
+		ctx,
+		signatureAggregator,
+		senderKey,
+		l1Info,
+		pChainInfo,
+		validationID,
+		initiateReceipt,
+		nonce,
+		newValidatorWeight,
+		pchainWallet,
+		networkID,
+	)
+
+	// Deliver the Warp message to the L1
+	receipt := CompleteDelegatorRegistration(
+		ctx,
+		senderKey,
+		delegationID,
+		l1Info,
+		stakingManagerAddress,
+		registrationSignedMessage,
+	)
+	// Check that the delegator is registered in the staking contract
+	registrationEvent, err := GetEventFromLogs(
+		receipt.Logs,
+		stakingManager.ParseCompletedDelegatorRegistration,
+	)
+	Expect(err).Should(BeNil())
+	Expect(registrationEvent.ValidationID[:]).Should(Equal(validationID[:]))
+	Expect(registrationEvent.DelegationID[:]).Should(Equal(delegationID[:]))
+	return delegationID
+}
+
+// InitiateAndCompleteDelegatorRemoval removes a delegator. It initiates the removal on the L1,
+// updates the validator's weight on the P-Chain to [newValidatorWeight], delivers the P-Chain's
+// acknowledgement of that update to the L1, and checks that the staking manager completed the
+// removal.
+func InitiateAndCompleteDelegatorRemoval(
+	ctx context.Context,
+	signatureAggregator *SignatureAggregator,
+	senderKey *ecdsa.PrivateKey,
+	l1Info testinfo.L1TestInfo,
+	pChainInfo testinfo.L1TestInfo,
+	stakingManagerAddress common.Address,
+	validationID ids.ID,
+	delegationID ids.ID,
+	nonce uint64,
+	newValidatorWeight uint64,
+	pchainWallet pwallet.Wallet,
+	networkID uint32,
+) {
+	stakingManager, err := istakingmanager.NewIStakingManager(stakingManagerAddress, l1Info.EthClient)
+	Expect(err).Should(BeNil())
+	receipt := InitiateDelegatorRemoval(
+		ctx,
+		senderKey,
+		l1Info,
+		stakingManagerAddress,
+		delegationID,
+	)
+	delegatorRemovalEvent, err := GetEventFromLogs(
+		receipt.Logs,
+		stakingManager.ParseInitiatedDelegatorRemoval,
+	)
+	Expect(err).Should(BeNil())
+	Expect(delegatorRemovalEvent.ValidationID[:]).Should(Equal(validationID[:]))
+	Expect(delegatorRemovalEvent.DelegationID[:]).Should(Equal(delegationID[:]))
+
+	// Construct an L1ValidatorWeightMessage Warp message from the P-Chain
+	signedMessage := updateValidatorWeightOnPChain(
+		ctx,
+		signatureAggregator,
+		senderKey,
+		l1Info,
+		pChainInfo,
+		validationID,
+		receipt,
+		nonce,
+		newValidatorWeight,
+		pchainWallet,
+		networkID,
+	)
+
+	// Deliver the Warp message to the L1
+	receipt = CompleteDelegatorRemoval(
+		ctx,
+		senderKey,
+		delegationID,
+		l1Info,
+		stakingManagerAddress,
+		signedMessage,
+	)
+
+	// Check that the delegator has been delisted from the staking contract
+	removalEvent, err := GetEventFromLogs(
+		receipt.Logs,
+		stakingManager.ParseCompletedDelegatorRemoval,
+	)
+	Expect(err).Should(BeNil())
+	Expect(removalEvent.ValidationID[:]).Should(Equal(validationID[:]))
+	Expect(removalEvent.DelegationID[:]).Should(Equal(delegationID[:]))
+}
+
+// updateValidatorWeightOnPChain relays the L1ValidatorWeightMessage that the staking manager sent
+// in [receipt] to the P-Chain, and returns the P-Chain's signed acknowledgement that the
+// validator's weight is now [newValidatorWeight].
+func updateValidatorWeightOnPChain(
+	ctx context.Context,
+	signatureAggregator *SignatureAggregator,
+	senderKey *ecdsa.PrivateKey,
+	l1Info testinfo.L1TestInfo,
+	pChainInfo testinfo.L1TestInfo,
+	validationID ids.ID,
+	receipt *types.Receipt,
+	nonce uint64,
+	newValidatorWeight uint64,
+	pchainWallet pwallet.Wallet,
+	networkID uint32,
+) *avalancheWarp.Message {
+	// Gather subnet-evm Warp signatures for the L1ValidatorWeightMessage & relay to the P-Chain
+	signedWarpMessage := ConstructSignedWarpMessage(
+		ctx,
+		receipt,
+		l1Info,
+		pChainInfo,
+		nil,
+		signatureAggregator,
+	)
+
+	// Issue a tx to update the validator's weight on the P-Chain
+	_, err := pchainWallet.IssueSetL1ValidatorWeightTx(signedWarpMessage.Bytes())
+	Expect(err).Should(BeNil())
+	WaitForL1ToSeePChainHeight(ctx, pChainInfo, l1Info)
+	AdvanceProposerVM(ctx, l1Info, senderKey, 5)
+
+	return ConstructL1ValidatorWeightMessage(
+		validationID,
+		nonce,
+		newValidatorWeight,
+		l1Info,
+		pChainInfo,
+		signatureAggregator,
+		networkID,
+	)
+}
+
 func InitiateAndCompleteEndInitialPoSValidation(
 	ctx context.Context,
 	signatureAggregator *SignatureAggregator,

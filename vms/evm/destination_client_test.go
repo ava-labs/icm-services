@@ -9,6 +9,8 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"sync"
 	"testing"
 	"time"
 
@@ -372,6 +374,101 @@ func TestSendTxTimeoutDoesNotDeadlockSigner(t *testing.T) {
 	}
 }
 
+// recordedRequest is the part of an HTTP request the forwarding tests look at.
+type recordedRequest struct {
+	query  url.Values
+	header http.Header
+}
+
+// recordedRequests collects the requests received by the RPC server behind
+// newRecordingDestinationClient.
+type recordedRequests struct {
+	lock     sync.Mutex
+	requests []recordedRequest
+}
+
+func (r *recordedRequests) record(request *http.Request) {
+	r.lock.Lock()
+	defer r.lock.Unlock()
+
+	r.requests = append(r.requests, recordedRequest{
+		query:  request.URL.Query(),
+		header: request.Header.Clone(),
+	})
+}
+
+// reset forgets every request recorded so far, so that the next call to
+// requireForwarded only sees requests received after this point.
+func (r *recordedRequests) reset() {
+	r.lock.Lock()
+	defer r.lock.Unlock()
+
+	r.requests = nil
+}
+
+// requireForwarded requires that at least one request was received since the
+// last reset (or since the server started), and that every one of them carries
+// all of the given query parameters and HTTP headers.
+func (r *recordedRequests) requireForwarded(t *testing.T, queryParams, httpHeaders map[string]string) {
+	t.Helper()
+	r.lock.Lock()
+	defer r.lock.Unlock()
+
+	require.NotEmpty(t, r.requests, "no request reached the server")
+	for i, request := range r.requests {
+		for key, expectedValue := range queryParams {
+			require.Equal(t, expectedValue, request.query.Get(key),
+				"request %d: query param %s not forwarded correctly", i, key)
+		}
+		for key, expectedValue := range httpHeaders {
+			require.Equal(t, expectedValue, request.header.Get(key),
+				"request %d: header %s not forwarded correctly", i, key)
+		}
+	}
+}
+
+// newRecordingDestinationClient creates a destination client whose RPC endpoint
+// is a test server that records every request it receives, and that is
+// configured with the given query parameters and HTTP headers.
+//
+// Creating the client already sends requests (the chain ID and nonce lookups),
+// so the returned recorder is not empty.
+func newRecordingDestinationClient(
+	t *testing.T,
+	queryParams map[string]string,
+	httpHeaders map[string]string,
+) (*destinationClient, *recordedRequests) {
+	t.Helper()
+
+	recorded := &recordedRequests{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		recorded.record(r)
+
+		// A hex quantity is a valid JSON-RPC result for every call these tests
+		// make: the chain ID, nonce, block number and gas price lookups.
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"0x1"}`))
+	}))
+	t.Cleanup(server.Close)
+
+	destinationBlockchain := config.DestinationBlockchain{
+		SubnetID:     "2TGBXcnwx5PqiXWiqxAKUaNSqDguXNh1mxnp82jui68hxJSZAx",
+		BlockchainID: "S4mMqUXe7vHsGiRAma6bv3CKnyaLssyAxmQ2KvFpX1KEvfFCD",
+		RPCEndpoint: basecfg.APIConfig{
+			BaseURL:     server.URL,
+			QueryParams: queryParams,
+			HTTPHeaders: httpHeaders,
+		},
+		AccountPrivateKeys: []string{"56289e99c94b6912bfc12adc093c9b51124f0dc54ac7a766b2bc5ccf558d8027"},
+	}
+
+	client, err := NewDestinationClient(logging.NoLog{}, &destinationBlockchain, time.Minute)
+	require.NoError(t, err)
+
+	return client, recorded
+}
+
 // TestDestinationClient_QueryParamsForwarding verifies that query parameters are forwarded correctly
 func TestDestinationClient_QueryParamsForwarding(t *testing.T) {
 	tests := []struct {
@@ -401,45 +498,8 @@ func TestDestinationClient_QueryParamsForwarding(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Track received query params
-			receivedParams := make(map[string]string)
-
-			// Create test server
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				// Capture query params
-				for key := range tt.queryParams {
-					receivedParams[key] = r.URL.Query().Get(key)
-				}
-
-				// Return a valid JSON-RPC response for ChainID call
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusOK)
-				w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"0x1"}`))
-			}))
-			defer server.Close()
-
-			// Create destination blockchain config with query params
-			destinationBlockchain := config.DestinationBlockchain{
-				SubnetID:     "2TGBXcnwx5PqiXWiqxAKUaNSqDguXNh1mxnp82jui68hxJSZAx",
-				BlockchainID: "S4mMqUXe7vHsGiRAma6bv3CKnyaLssyAxmQ2KvFpX1KEvfFCD",
-				RPCEndpoint: basecfg.APIConfig{
-					BaseURL:     server.URL,
-					QueryParams: tt.queryParams,
-				},
-				AccountPrivateKeys: []string{"56289e99c94b6912bfc12adc093c9b51124f0dc54ac7a766b2bc5ccf558d8027"},
-			}
-
-			// Create destination client (this will make ChainID call)
-			logger := logging.NoLog{}
-			_, err := NewDestinationClient(logger, &destinationBlockchain, time.Minute)
-			require.NoError(t, err)
-
-			// Verify all query params were received
-			for key, expectedValue := range tt.queryParams {
-				actualValue := receivedParams[key]
-				require.Equal(t, expectedValue, actualValue,
-					"Query param %s: expected %s, got %s", key, expectedValue, actualValue)
-			}
+			_, recorded := newRecordingDestinationClient(t, tt.queryParams, nil)
+			recorded.requireForwarded(t, tt.queryParams, nil)
 		})
 	}
 }
@@ -474,45 +534,8 @@ func TestDestinationClient_HTTPHeadersForwarding(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Track received headers
-			receivedHeaders := make(map[string]string)
-
-			// Create test server
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				// Capture headers
-				for key := range tt.httpHeaders {
-					receivedHeaders[key] = r.Header.Get(key)
-				}
-
-				// Return a valid JSON-RPC response for ChainID call
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusOK)
-				w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"0x1"}`))
-			}))
-			defer server.Close()
-
-			// Create destination blockchain config with headers
-			destinationBlockchain := config.DestinationBlockchain{
-				SubnetID:     "2TGBXcnwx5PqiXWiqxAKUaNSqDguXNh1mxnp82jui68hxJSZAx",
-				BlockchainID: "S4mMqUXe7vHsGiRAma6bv3CKnyaLssyAxmQ2KvFpX1KEvfFCD",
-				RPCEndpoint: basecfg.APIConfig{
-					BaseURL:     server.URL,
-					HTTPHeaders: tt.httpHeaders,
-				},
-				AccountPrivateKeys: []string{"56289e99c94b6912bfc12adc093c9b51124f0dc54ac7a766b2bc5ccf558d8027"},
-			}
-
-			// Create destination client (this will make ChainID call)
-			logger := logging.NoLog{}
-			_, err := NewDestinationClient(logger, &destinationBlockchain, time.Minute)
-			require.NoError(t, err)
-
-			// Verify all headers were received
-			for key, expectedValue := range tt.httpHeaders {
-				actualValue := receivedHeaders[key]
-				require.Equal(t, expectedValue, actualValue,
-					"Header %s: expected %s, got %s", key, expectedValue, actualValue)
-			}
+			_, recorded := newRecordingDestinationClient(t, nil, tt.httpHeaders)
+			recorded.requireForwarded(t, nil, tt.httpHeaders)
 		})
 	}
 }
@@ -528,161 +551,74 @@ func TestDestinationClient_CombinedQueryParamsAndHeaders(t *testing.T) {
 		"X-API-Key":     "header-key",
 	}
 
-	// Track what the server receives
-	receivedParams := make(map[string]string)
-	receivedHeaders := make(map[string]string)
+	_, recorded := newRecordingDestinationClient(t, queryParams, httpHeaders)
+	recorded.requireForwarded(t, queryParams, httpHeaders)
+}
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		for key := range queryParams {
-			receivedParams[key] = r.URL.Query().Get(key)
-		}
+// requireAllRPCCallsForward verifies that ALL RPC calls made by the EVM client,
+// both while it is created and through it afterwards, forward the given query
+// parameters and HTTP headers.
+func requireAllRPCCallsForward(t *testing.T, queryParams, httpHeaders map[string]string) {
+	t.Helper()
 
-		for key := range httpHeaders {
-			receivedHeaders[key] = r.Header.Get(key)
-		}
+	client, recorded := newRecordingDestinationClient(t, queryParams, httpHeaders)
+	// The requests sent while creating the client.
+	recorded.requireForwarded(t, queryParams, httpHeaders)
 
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"0x1"}`))
-	}))
-	defer server.Close()
-
-	destinationBlockchain := config.DestinationBlockchain{
-		SubnetID:     "2TGBXcnwx5PqiXWiqxAKUaNSqDguXNh1mxnp82jui68hxJSZAx",
-		BlockchainID: "S4mMqUXe7vHsGiRAma6bv3CKnyaLssyAxmQ2KvFpX1KEvfFCD",
-		RPCEndpoint: basecfg.APIConfig{
-			BaseURL:     server.URL,
-			QueryParams: queryParams,
-			HTTPHeaders: httpHeaders,
+	ethClient := client.Client()
+	rpcCalls := []struct {
+		name string
+		call func(ctx context.Context) error
+	}{
+		{
+			name: "BlockNumber",
+			call: func(ctx context.Context) error {
+				_, err := client.avaRPCClient.BlockNumber(ctx)
+				return err
+			},
 		},
-		AccountPrivateKeys: []string{"56289e99c94b6912bfc12adc093c9b51124f0dc54ac7a766b2bc5ccf558d8027"},
+		{
+			name: "SuggestGasPrice",
+			call: func(ctx context.Context) error {
+				_, err := ethClient.SuggestGasPrice(ctx)
+				return err
+			},
+		},
+		{
+			name: "SuggestGasTipCap",
+			call: func(ctx context.Context) error {
+				_, err := ethClient.SuggestGasTipCap(ctx)
+				return err
+			},
+		},
 	}
 
-	_, err := NewDestinationClient(logging.NoLog{}, &destinationBlockchain, time.Minute)
-	require.NoError(t, err)
-
-	for key, expectedValue := range queryParams {
-		require.Equal(t, expectedValue, receivedParams[key],
-			"Query param %s not forwarded correctly", key)
-	}
-
-	for key, expectedValue := range httpHeaders {
-		require.Equal(t, expectedValue, receivedHeaders[key],
-			"Header %s not forwarded correctly", key)
+	for _, rpcCall := range rpcCalls {
+		t.Run(rpcCall.name, func(t *testing.T) {
+			// Start from an empty recorder, so that the requests sent while
+			// creating the client or by an earlier call cannot satisfy the
+			// assertions for this one.
+			recorded.reset()
+			require.NoError(t, rpcCall.call(t.Context()))
+			recorded.requireForwarded(t, queryParams, httpHeaders)
+		})
 	}
 }
 
 // TestDestinationClient_AllRPCCallsForwardQueryParams verifies that ALL RPC calls
 // made by the EVM client correctly forward query parameters
 func TestDestinationClient_AllRPCCallsForwardQueryParams(t *testing.T) {
-	queryParams := map[string]string{
+	requireAllRPCCallsForward(t, map[string]string{
 		"token":   "test-token-123",
 		"api-key": "secret-key-789",
-	}
-
-	requestCount := 0
-	receivedParams := make([]map[string]string, 0)
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		params := make(map[string]string)
-		for key := range queryParams {
-			params[key] = r.URL.Query().Get(key)
-		}
-		receivedParams = append(receivedParams, params)
-		requestCount++
-
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-
-		if requestCount == 1 {
-			w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"0x1"}`))
-		} else {
-			w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"0x0"}`))
-		}
-	}))
-	defer server.Close()
-
-	destinationBlockchain := config.DestinationBlockchain{
-		SubnetID:     "2TGBXcnwx5PqiXWiqxAKUaNSqDguXNh1mxnp82jui68hxJSZAx",
-		BlockchainID: "S4mMqUXe7vHsGiRAma6bv3CKnyaLssyAxmQ2KvFpX1KEvfFCD",
-		RPCEndpoint: basecfg.APIConfig{
-			BaseURL:     server.URL,
-			QueryParams: queryParams,
-		},
-		AccountPrivateKeys: []string{"56289e99c94b6912bfc12adc093c9b51124f0dc54ac7a766b2bc5ccf558d8027"},
-	}
-
-	client, err := NewDestinationClient(logging.NoLog{}, &destinationBlockchain, time.Minute)
-	require.NoError(t, err)
-
-	ctx := t.Context()
-	client.avaRPCClient.BlockNumber(ctx)
-	ethClient := client.Client()
-	ethClient.SuggestGasPrice(ctx)
-	ethClient.SuggestGasTipCap(ctx)
-
-	require.Greater(t, len(receivedParams), 0, "No requests were made")
-	for i, params := range receivedParams {
-		for key, expectedValue := range queryParams {
-			require.Equal(t, expectedValue, params[key],
-				"Request %d: query param %s not forwarded correctly", i, key)
-		}
-	}
+	}, nil)
 }
 
 // TestDestinationClient_AllRPCCallsForwardHTTPHeaders verifies that ALL RPC calls
 // made by the EVM client correctly forward HTTP headers
 func TestDestinationClient_AllRPCCallsForwardHTTPHeaders(t *testing.T) {
-	httpHeaders := map[string]string{
+	requireAllRPCCallsForward(t, nil, map[string]string{
 		"Authorization": "Bearer test-token",
 		"X-API-Key":     "secret-key",
-	}
-
-	requestCount := 0
-	receivedHeaders := make([]map[string]string, 0)
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		headers := make(map[string]string)
-		for key := range httpHeaders {
-			headers[key] = r.Header.Get(key)
-		}
-		receivedHeaders = append(receivedHeaders, headers)
-		requestCount++
-
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-
-		if requestCount == 1 {
-			w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"0x1"}`))
-		} else {
-			w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"0x0"}`))
-		}
-	}))
-	defer server.Close()
-
-	destinationBlockchain := config.DestinationBlockchain{
-		SubnetID:     "2TGBXcnwx5PqiXWiqxAKUaNSqDguXNh1mxnp82jui68hxJSZAx",
-		BlockchainID: "S4mMqUXe7vHsGiRAma6bv3CKnyaLssyAxmQ2KvFpX1KEvfFCD",
-		RPCEndpoint: basecfg.APIConfig{
-			BaseURL:     server.URL,
-			HTTPHeaders: httpHeaders,
-		},
-		AccountPrivateKeys: []string{"56289e99c94b6912bfc12adc093c9b51124f0dc54ac7a766b2bc5ccf558d8027"},
-	}
-
-	client, err := NewDestinationClient(logging.NoLog{}, &destinationBlockchain, time.Minute)
-	require.NoError(t, err)
-
-	client.avaRPCClient.BlockNumber(t.Context())
-	ethClient := client.Client()
-	ethClient.SuggestGasPrice(t.Context())
-	ethClient.SuggestGasTipCap(t.Context())
-
-	require.Greater(t, len(receivedHeaders), 0, "No requests were made")
-	for i, headers := range receivedHeaders {
-		for key, expectedValue := range httpHeaders {
-			require.Equal(t, expectedValue, headers[key],
-				"Request %d: header %s not forwarded correctly", i, key)
-		}
-	}
+	})
 }
