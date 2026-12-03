@@ -11,9 +11,6 @@ BASE_PATH=$(
     cd .. && pwd
 )
 
-source "$BASE_PATH"/scripts/constants.sh
-source "$BASE_PATH"/scripts/versions.sh
 source "$BASE_PATH"/scripts/build_go_binary.sh
 
-build_go_binary "$SIGNATURE_AGGREGATOR_PATH" signature-aggregator "Signature Aggregator" \
-    "$signature_aggregator_path" "$@"
+build_go_binary signature-aggregator signature-aggregator "Signature Aggregator" "$@"

@@ -10,20 +10,6 @@ BASE_PATH=$(
     cd .. && pwd
 )
 
-RELAYER_PATH=$(
-    cd "$(dirname "${BASH_SOURCE[0]}")"
-    cd ../relayer && pwd
-)
-
-SIGNATURE_AGGREGATOR_PATH=$(
-    cd "$(dirname "${BASH_SOURCE[0]}")"
-    cd ../signature-aggregator && pwd
-)
-
-# Where binaries go
-relayer_path="$BASE_PATH/build/icm-relayer"
-signature_aggregator_path="$BASE_PATH/build/signature-aggregator"
-
 # Set the PATHS
 GOPATH="$(go env GOPATH)"
 

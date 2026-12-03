@@ -11,9 +11,6 @@ BASE_PATH=$(
     cd .. && pwd
 )
 
-# Load the versions and constants
-source "$BASE_PATH"/scripts/versions.sh
-source "$BASE_PATH"/scripts/constants.sh
 source "$BASE_PATH"/scripts/build_go_binary.sh
 
-build_go_binary "$RELAYER_PATH" icm-relayer "ICM Relayer" "$relayer_path" "$@"
+build_go_binary relayer icm-relayer "ICM Relayer" "$@"
