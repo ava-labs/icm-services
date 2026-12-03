@@ -28,6 +28,7 @@ struct TeleporterMessageV2 {
     address[] allowedRelayerAddresses;
     // #[pack(method="serializeTeleporterReceipts")]
     // #[unpack(method="parseTeleporterReceipts")]
+    // #[fuzz(method="fuzzTeleporterReceipts")]
     TeleporterMessageReceipt[] receipts;
     bytes message;
 }
@@ -144,5 +145,26 @@ library TeleporterV2Parsing {
         }
         /* solhint-enable no-inline-assembly */
         return abi.encodePacked(uint32(addresses.length), serialized);
+    }
+
+    /**
+     * @notice Builds a pseudo-random list of receipts, for the generated `fuzzTeleporterMessageV2`.
+     * It takes and returns the state of the pseudo-random stream, like a generated fuzz factory.
+     * @dev Internal and unused outside of tests, so it adds nothing to the deployed bytecode.
+     */
+    function fuzzTeleporterReceipts(
+        uint256 seed
+    ) internal pure returns (TeleporterMessageReceipt[] memory receipts, uint256 next) {
+        next = uint256(keccak256(abi.encode(seed)));
+        receipts = new TeleporterMessageReceipt[](next % 5);
+        for (uint256 i = 0; i < receipts.length;) {
+            next = uint256(keccak256(abi.encode(next)));
+            receipts[i].receivedMessageNonce = next;
+            next = uint256(keccak256(abi.encode(next)));
+            receipts[i].relayerRewardAddress = address(uint160(next));
+            unchecked {
+                ++i;
+            }
+        }
     }
 }

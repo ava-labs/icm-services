@@ -3,9 +3,9 @@
 use eyre::eyre;
 use solar::ast::ElementaryType;
 use solar::sema::Gcx;
-use solar::sema::hir::{Enum, ItemId, Struct, TypeKind};
+use solar::sema::hir::{Enum, Struct, TypeKind};
 
-use crate::common::{CaptureType, LengthSpec, LengthType};
+use crate::common::{CaptureType, LengthSpec, LengthType, custom_type_name};
 use crate::pack::hooks::PackArgs;
 
 /// Returns the expression that packs the elementary value `var`. Dynamically sized values are
@@ -270,15 +270,6 @@ struct PackingTreeNode<'a> {
     ty: &'a TypeKind<'a>,
     /// How this node's length/count prefix is encoded. Defaults to a `uint256` prefix.
     length: LengthSpec,
-}
-
-fn custom_type_name(ctx: &Gcx, item_id: ItemId) -> String {
-    match item_id {
-        ItemId::Struct(id) => ctx.hir.strukt(id).name.to_string(),
-        ItemId::Enum(id) => ctx.hir.enumm(id).name.to_string(),
-        ItemId::Udvt(id) => ctx.hir.udvt(id).name.to_string(),
-        _ => unreachable!("unexpected ItemId in custom type position"),
-    }
 }
 
 fn expand_packings_recursively(ctx: &Gcx, node: PackingTreeNode) -> eyre::Result<String> {
