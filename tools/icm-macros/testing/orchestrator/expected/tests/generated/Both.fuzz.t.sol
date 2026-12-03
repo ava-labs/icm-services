@@ -32,49 +32,47 @@ contract BothFuzzHarness {
     }
 }
 
-/// Round trip tests for every struct that has both `pack` and `unpack`.
+/// What the round trip tests of the structs in this file share.
 ///
-/// `setUp` tries seeds with each struct's factory and keeps the ones whose value pack and
-/// unpack accept, so a test only ever runs on a value that is accepted. Every run is then a
-/// complete round trip. The value is rebuilt from its seed with gas metering paused, so the
-/// gas of a test is the gas of `pack`, `unpack` and the checks.
-contract BothFuzzTest is Test {
-    /// How many seeds `setUp` tries for each struct.
+/// Each struct has a test contract of its own, because `setUp` runs before every test and
+/// should only build what that test uses.
+abstract contract BothFuzzBase is Test {
+    /// How many seeds `setUp` tries.
     uint256 public constant FIXTURE_ATTEMPTS = 256;
 
     BothFuzzHarness internal _harness = new BothFuzzHarness();
 
-    /// The seeds that gave a value `setUp` found accepted, by the name of the struct.
-    mapping(string => uint256[]) internal _seeds;
+    /// The seeds that gave a value `setUp` found accepted.
+    uint256[] internal _seeds;
 
     error NoAcceptedSeed(string name);
 
-    function setUp() public {
-        for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
-            try _harness.fixtureMessagesEncodeHeader(seed) returns (bytes memory) {
-                _seeds["Messages.Header"].push(seed);
-            } catch (bytes memory reason) {
-                _skipRejection(reason);
-            }
+    /// Fills `_seeds` from the file an earlier run kept, and says whether there was one.
+    function _loadSeeds(string memory name) internal returns (bool) {
+        string memory path = _seedsPath(name);
+        if (!vm.exists(path)) {
+            return false;
         }
-        if (_seeds["Messages.Header"].length == 0) {
-            revert NoAcceptedSeed("Messages.Header");
-        }
+        _seeds = vm.parseJsonUintArray(vm.readFile(path), "$");
+        return true;
     }
 
-    function testFuzzRoundTripMessagesEncodeHeader(uint256 pick) public {
-        // Rebuilding the value is not what is being measured.
-        vm.pauseGasMetering();
-        uint256[] storage seeds = _seeds["Messages.Header"];
-        bytes memory fixture = _harness.fixtureMessagesEncodeHeader(seeds[pick % seeds.length]);
-        Messages.Header memory built = abi.decode(fixture, (Messages.Header));
-        vm.resumeGasMetering();
+    /// Keeps `_seeds` for the next run.
+    function _storeSeeds(string memory name) internal {
+        string memory list = "[";
+        for (uint256 i; i < _seeds.length; ++i) {
+            list = string.concat(list, i == 0 ? "" : ",", vm.toString(_seeds[i]));
+        }
+        vm.createDir("cache/fuzz-seeds", true);
+        vm.writeFile(_seedsPath(name), string.concat(list, "]"));
+    }
 
-        bytes memory packed = _harness.callPackMessagesEncodeHeader(built);
-        (uint256 read, Messages.Header memory unpacked) = _harness.callUnpackMessagesEncodeHeader(packed);
-
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackMessagesEncodeHeader(unpacked), packed);
+    /// Where the seeds of the test contract `name` are kept. The name of the file has a hash of
+    /// the harness, which holds the factory, `pack` and `unpack`, and of the number of attempts,
+    /// so a change to any of them starts from scratch.
+    function _seedsPath(string memory name) internal pure returns (string memory) {
+        bytes32 key = keccak256(abi.encodePacked(type(BothFuzzHarness).creationCode, FIXTURE_ATTEMPTS));
+        return string.concat("cache/fuzz-seeds/", name, ".", vm.toString(key), ".json");
     }
 
     /// A revert with no data comes from a generated `assert` that rejects the value, which
@@ -86,5 +84,45 @@ contract BothFuzzTest is Test {
                 revert(add(reason, 0x20), mload(reason))
             }
         }
+    }
+}
+
+/// Round trip test of `Messages.Header`. The value is rebuilt from its seed with gas metering
+/// paused, so the gas of the test is the gas of `pack`, `unpack` and the checks.
+contract BothMessagesEncodeHeaderFuzzTest is BothFuzzBase {
+    /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
+    /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
+    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    function setUp() public {
+        if (_loadSeeds("BothMessagesEncodeHeaderFuzzTest")) {
+            return;
+        }
+        for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
+            try _harness.fixtureMessagesEncodeHeader(seed) returns (bytes memory) {
+                _seeds.push(seed);
+            } catch (bytes memory reason) {
+                _skipRejection(reason);
+            }
+        }
+        if (_seeds.length == 0) {
+            revert NoAcceptedSeed("Messages.Header");
+        }
+        _storeSeeds("BothMessagesEncodeHeaderFuzzTest");
+    }
+
+    /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
+    /// the run is the round trip and nothing else.
+    function testFuzzRoundTrip(uint256 pick) public {
+        // Rebuilding the value is not what is being measured.
+        vm.pauseGasMetering();
+        bytes memory fixture = _harness.fixtureMessagesEncodeHeader(_seeds[pick % _seeds.length]);
+        Messages.Header memory built = abi.decode(fixture, (Messages.Header));
+        vm.resumeGasMetering();
+
+        bytes memory packed = _harness.callPackMessagesEncodeHeader(built);
+        (uint256 read, Messages.Header memory unpacked) = _harness.callUnpackMessagesEncodeHeader(packed);
+
+        assertEq(read, packed.length);
+        assertEq(_harness.callPackMessagesEncodeHeader(unpacked), packed);
     }
 }
