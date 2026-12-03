@@ -1,11 +1,13 @@
 # Copyright (C) 2024, Ava Labs, Inc. All rights reserved.
 # See the file LICENSE for licensing terms.
 
-name: Release signature-aggregator
+name: Release service
 
+# Releases icm-relayer or signature-aggregator, depending on which one the pushed tag names.
 on:
   push:
     tags:
+      - "icm-relayer-*"
       - "signature-aggregator-*"
 
 # Jobs get no token permissions by default; each job declares the ones it needs.
@@ -45,12 +47,28 @@ jobs:
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
+      # Each service has its own GoReleaser config, whose monorepo.tag_prefix matches its tags.
+      - name: Select GoReleaser config
+        id: goreleaser-config
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          case "$TAG" in
+            icm-relayer-*) config=relayer/.goreleaser.yml ;;
+            signature-aggregator-*) config=signature-aggregator/.goreleaser.yml ;;
+            *)
+              echo "No GoReleaser config for tag $TAG" >&2
+              exit 1
+              ;;
+          esac
+          echo "path=$config" >> "$GITHUB_OUTPUT"
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser-pro
           version: v2.5.1
-          args: release --clean --config signature-aggregator/.goreleaser.yml
+          args: release --clean --config ${{ steps.goreleaser-config.outputs.path }}
         env:
           # https://docs.github.com/en/actions/security-guides/automatic-token-authentication#about-the-github_token-secret
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
