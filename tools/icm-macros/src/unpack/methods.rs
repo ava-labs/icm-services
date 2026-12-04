@@ -9,7 +9,7 @@ use solar::sema::Gcx;
 use solar::sema::hir::{ContractId, Enum, ExprKind, ItemId, Struct, TypeKind};
 
 use crate::common::{
-    AssertDef, CaptureType, LengthSpec, custom_type_name, elementary_type_name,
+    ASSERT_MESSAGE, AssertDef, CaptureType, LengthSpec, custom_type_name, elementary_type_name,
     qualified_type_name_at,
 };
 use crate::unpack::hooks::UnpackArgs;
@@ -751,9 +751,9 @@ fn read_length_memory(size: usize) -> String {
 /// assertion expression cannot collide with names in adjacent assertion scopes.
 fn emit_assert(comment: &str, expr: &str) -> String {
     if comment.is_empty() {
-        format!("{{\nrequire({expr});\n}}")
+        format!("{{\nrequire({expr}, \"{ASSERT_MESSAGE}\");\n}}")
     } else {
-        format!("{{\n{comment}\nrequire({expr});\n}}")
+        format!("{{\n{comment}\nrequire({expr}, \"{ASSERT_MESSAGE}\");\n}}")
     }
 }
 

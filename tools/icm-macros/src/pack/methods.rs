@@ -5,7 +5,7 @@ use solar::ast::ElementaryType;
 use solar::sema::Gcx;
 use solar::sema::hir::{Enum, Struct, TypeKind};
 
-use crate::common::{CaptureType, LengthSpec, LengthType, custom_type_name};
+use crate::common::{ASSERT_MESSAGE, CaptureType, LengthSpec, LengthType, custom_type_name};
 use crate::pack::hooks::PackArgs;
 
 /// Returns the expression that packs the elementary value `var`. Dynamically sized values are
@@ -354,9 +354,9 @@ fn render_expr(expr: &str, var_spans: &[std::ops::Range<usize>], replacement: &s
 /// comment block.
 fn emit_assert(comment: &str, expr: &str) -> String {
     if comment.is_empty() {
-        format!("{{\nrequire({expr});\n}}")
+        format!("{{\nrequire({expr}, \"{ASSERT_MESSAGE}\");\n}}")
     } else {
-        format!("{{\n{comment}\nrequire({expr});\n}}")
+        format!("{{\n{comment}\nrequire({expr}, \"{ASSERT_MESSAGE}\");\n}}")
     }
 }
 

@@ -322,7 +322,7 @@ abstract contract RoundTripFuzzBase is Test {
         VmSafe.DirEntry[] memory entries = vm.readDir("cache/fuzz-seeds");
         for (uint256 i; i < entries.length; ++i) {
             string memory path = entries[i].path;
-            if (vm.indexOf(path, prefix) == 0 && !vm.contains(path, key)) {
+            if (vm.contains(path, prefix) && !vm.contains(path, key)) {
                 _removeFile(path);
             }
         }
@@ -398,12 +398,18 @@ abstract contract RoundTripFuzzBase is Test {
             keccak256(abi.encodePacked(type(RoundTripFuzzHarness).creationCode, FIXTURE_ATTEMPTS));
     }
 
-    /// A revert with no data comes from a generated `assert` that rejects the value, which
-    /// `setUp` skips. Any other revert is a real failure and is passed on.
+    /// A revert with the reason of a generated `assert` is a value that `pack` or `unpack`
+    /// rejects by design, which `setUp` skips. Any other revert is a real failure and is passed
+    /// on, even one with no data, such as a slice past the end of the data.
     function _skipRejection(
         bytes memory reason
     ) internal pure {
-        if (reason.length != 0) {
+        if (
+            keccak256(reason)
+                != keccak256(
+                    abi.encodeWithSignature("Error(string)", "icm-macros: assertion failed")
+                )
+        ) {
             // solhint-disable-next-line no-inline-assembly
             assembly ("memory-safe") {
                 revert(add(reason, 0x20), mload(reason))
