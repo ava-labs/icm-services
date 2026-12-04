@@ -214,7 +214,9 @@ abstract contract TeleporterMessageV2FuzzBase is Test {
         }
     }
 
-    /// The seeds of the runs that failed, whichever run of this machine they come from.
+    /// The seeds of the runs that failed, whichever run of this machine they come from. A file
+    /// whose name is not a seed, such as `.DS_Store` or the backup of an editor, is not a note
+    /// of this test, so it is passed over and cannot stop `setUp`.
     function _failedSeeds(
         string memory name
     ) internal view returns (uint256[] memory seeds) {
@@ -223,10 +225,40 @@ abstract contract TeleporterMessageV2FuzzBase is Test {
         }
         VmSafe.DirEntry[] memory entries = vm.readDir(_failuresDir(name));
         seeds = new uint256[](entries.length);
+        uint256 count;
         for (uint256 i; i < entries.length; ++i) {
             string[] memory parts = vm.split(entries[i].path, "/");
-            seeds[i] = vm.parseUint(parts[parts.length - 1]);
+            string memory file = parts[parts.length - 1];
+            if (!_isDecimal(file)) {
+                continue;
+            }
+            // A name that is all digits can still be too large for a `uint256`.
+            try vm.parseUint(file) returns (uint256 seed) {
+                seeds[count++] = seed;
+            } catch {}
         }
+        // Cuts the array down to the seeds that were found.
+        // solhint-disable-next-line no-inline-assembly
+        assembly ("memory-safe") {
+            mstore(seeds, count)
+        }
+    }
+
+    /// Whether `text` is one or more decimal digits and nothing else, as `vm.toString` writes a
+    /// seed. `vm.parseUint` would also take `0x` and underscores, which a note never has.
+    function _isDecimal(
+        string memory text
+    ) internal pure returns (bool) {
+        bytes memory characters = bytes(text);
+        if (characters.length == 0) {
+            return false;
+        }
+        for (uint256 i; i < characters.length; ++i) {
+            if (characters[i] < "0" || characters[i] > "9") {
+                return false;
+            }
+        }
+        return true;
     }
 
     /// Where the failures of the test contract `name` are kept, as one empty file for each seed.
