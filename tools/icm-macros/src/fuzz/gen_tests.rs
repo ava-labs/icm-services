@@ -348,6 +348,18 @@ fn test_case(ctx: &Gcx, id: StructId, record: &ItemRecord) -> Result<TestCase, S
     let (Some(pack), Some(unpack)) = (&record.pack, &record.unpack) else {
         return Err("it lacks `pack` or `unpack`".to_string());
     };
+    // A private function of a library cannot be called from another contract, and the generated
+    // file is one. Every other visibility can be called: `internal` through the library's name
+    // too, since the harness calls it as `Library.function`.
+    for (direction, generated) in [("pack", pack), ("unpack", unpack)] {
+        if generated.visibility == "private" {
+            return Err(format!(
+                "`{}` is `private`, so a test cannot call it; give `#[{direction}]` another \
+                 visibility, or mark the struct `#[fuzz(ignore)]` to skip it without this warning",
+                generated.fn_name
+            ));
+        }
+    }
     let source = real_path(ctx, struct_def.source).map_err(|e| e.to_string())?;
 
     // Functions at file level sit in the struct's own file, and the ones in a library in the
