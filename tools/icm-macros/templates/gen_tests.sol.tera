@@ -7,6 +7,7 @@
      attempts   how many seeds each test contract's `setUp` tries
      assert_message  the revert reason of a generated `assert`, which `setUp` skips
      imports    one per source the file imports from, as `symbols` (already joined) and `path`
+     libraries  the libraries that the factories, `pack` and `unpack` are called in
      cases      one per struct, each with
                   ident      the struct as part of a name, such as `WireHeader`
                   type_name  the struct as the file writes its type, such as `Wire.Header`
@@ -196,15 +197,23 @@ abstract contract {{ name }}FuzzBase is Test {
     }
 
     /// Where the seeds of the test contract `name` are kept, in a file named after `_seedsKey`.
-    function _seedsPath(string memory name) internal pure returns (string memory) {
+    function _seedsPath(string memory name) internal view returns (string memory) {
         return string.concat("fuzz-cache/seeds/", name, ".", vm.toString(_seedsKey()), ".json");
     }
 
-    /// A hash of the harness, which holds the factory, `pack` and `unpack`, and of the number of
-    /// attempts, so a change to any of them starts from scratch.
-    function _seedsKey() internal pure returns (bytes32) {
+    /// A hash of the harness, which holds the factory, `pack` and `unpack`, of the libraries they
+    /// are in, and of the number of attempts, so a change to any of them starts from scratch. The
+    /// libraries are hashed by their deployed code, because a public function of a library runs by
+    /// `DELEGATECALL` and is not part of the code of the harness.
+    function _seedsKey() internal view returns (bytes32) {
         return keccak256(
-            abi.encodePacked(type({{ name }}FuzzHarness).creationCode, FIXTURE_ATTEMPTS)
+            abi.encodePacked(
+                type({{ name }}FuzzHarness).creationCode,
+                FIXTURE_ATTEMPTS
+{%- for library in libraries %},
+                address({{ library }}).codehash
+{%- endfor %}
+            )
         );
     }
 
