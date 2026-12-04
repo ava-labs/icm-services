@@ -105,6 +105,20 @@ impl ItemRecord {
             .any(|field| matches!(field.length, Some(LengthSpec::Constant(_))))
     }
 
+    /// Whether the field at `index` is skipped in some recorded direction, `pack(ignore)` or
+    /// `unpack(default)`. Its value then does not survive a round trip.
+    pub fn skipped_in_any_direction(&self, index: usize) -> bool {
+        [&self.pack, &self.unpack]
+            .into_iter()
+            .flatten()
+            .any(|generated| {
+                generated
+                    .fields
+                    .get(index)
+                    .is_some_and(|field| field.mode == FieldMode::Skipped)
+            })
+    }
+
     /// Whether the field at `index` is skipped in every recorded direction: it is neither
     /// written by `pack` nor read by `unpack`, so its value never reaches the wire.
     pub fn skipped(&self, index: usize) -> bool {
