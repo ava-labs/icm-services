@@ -113,7 +113,7 @@ abstract contract ICMFuzzBase is Test {
         for (uint256 i; i < _seeds.length; ++i) {
             list = string.concat(list, i == 0 ? "" : ",", vm.toString(_seeds[i]));
         }
-        vm.createDir("cache/fuzz-seeds", true);
+        vm.createDir("fuzz-cache/seeds", true);
         vm.writeFile(_seedsPath(name), string.concat(list, "]"));
         _pruneSeeds(name);
     }
@@ -124,9 +124,9 @@ abstract contract ICMFuzzBase is Test {
     function _pruneSeeds(
         string memory name
     ) internal {
-        string memory prefix = string.concat("cache/fuzz-seeds/", name, ".");
+        string memory prefix = string.concat("fuzz-cache/seeds/", name, ".");
         string memory key = vm.toString(_seedsKey());
-        VmSafe.DirEntry[] memory entries = vm.readDir("cache/fuzz-seeds");
+        VmSafe.DirEntry[] memory entries = vm.readDir("fuzz-cache/seeds");
         for (uint256 i; i < entries.length; ++i) {
             string memory path = entries[i].path;
             if (vm.contains(path, prefix) && !vm.contains(path, key)) {
@@ -188,14 +188,14 @@ abstract contract ICMFuzzBase is Test {
     function _failuresDir(
         string memory name
     ) internal view returns (string memory) {
-        return string.concat("cache/fuzz-failures/", name, ".", vm.toString(_fingerprint));
+        return string.concat("fuzz-cache/failures/", name, ".", vm.toString(_fingerprint));
     }
 
     /// Where the seeds of the test contract `name` are kept, in a file named after `_seedsKey`.
     function _seedsPath(
         string memory name
     ) internal pure returns (string memory) {
-        return string.concat("cache/fuzz-seeds/", name, ".", vm.toString(_seedsKey()), ".json");
+        return string.concat("fuzz-cache/seeds/", name, ".", vm.toString(_seedsKey()), ".json");
     }
 
     /// A hash of the harness, which holds the factory, `pack` and `unpack`, and of the number of
@@ -237,13 +237,20 @@ contract ICMICMSerializeICMMessageFuzzTest is ICMFuzzBase {
     /// that a failure is met before the fuzzer looks for anything new, and a test that still
     /// fails stops here with its own revert. This is `setUp` and not a test of its own because
     /// the tests of a contract run at the same time, and a second test would see, and clear, the
-    /// notes of the runs of the first. The seeds are kept under `cache/fuzz-failures`, which is
-    /// not part of the repository, and one leaves once it passes.
+    /// notes of the runs of the first. The seeds are kept under `fuzz-cache/failures`, which is
+    /// not part of the repository, and one leaves once it passes. A seed that `pack` or `unpack`
+    /// rejects now, because the failure was fixed by rejecting the value, is not a failure any
+    /// more, so it is skipped as the search below skips it and its note is taken back.
     function setUp() public {
         _fingerprint = _harness.fingerprintICMSerializeICMMessage();
         uint256[] memory failed = _failedSeeds(TEST_NAME);
         for (uint256 i; i < failed.length; ++i) {
-            _roundTrip(failed[i]);
+            try _harness.fixtureICMSerializeICMMessage(failed[i]) returns (bytes memory, uint256) {
+                _roundTrip(failed[i]);
+            } catch (bytes memory reason) {
+                _skipRejection(reason);
+                _clearFailed(TEST_NAME, failed[i]);
+            }
         }
         if (_loadSeeds(TEST_NAME)) {
             return;

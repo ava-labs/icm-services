@@ -500,7 +500,7 @@ mod tests {
     /// the rest of `[fmt]` be ignored.
     #[test]
     fn reads_the_repo_fmt_config() {
-        let config = fmt_config(Path::new("..")).expect("the repo's [fmt] is valid");
+        let config = fmt_config(Path::new("../..")).expect("the repo's [fmt] is valid");
         assert_eq!(config.line_length, 100);
         assert!(!config.bracket_spacing);
         assert_eq!(
