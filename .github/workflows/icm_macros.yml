@@ -130,7 +130,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: cache/fuzz-seeds
-          key: ${{ runner.os }}-fuzz-seeds-macros-${{ hashFiles('tools/icm-macros/testing/**/*.sol', 'tools/icm-macros/templates/**') }}
+          key: ${{ runner.os }}-fuzz-seeds-macros-${{ hashFiles('tools/icm-macros/testing/**/*.sol', 'tools/icm-macros/templates/**', 'tools/icm-macros/src/**', 'tools/icm-macros/Cargo.toml', 'tools/icm-macros/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-fuzz-seeds-macros-
 
       - name: Run Solidity tests

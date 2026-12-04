@@ -44,6 +44,9 @@ import {
 /// Calls `pack` and `unpack` from outside, so that `calldata` can be passed and the bytes
 /// are copied on the way in.
 contract FactoriesFuzzHarness {
+    /// How many seeds a fingerprint covers.
+    uint256 public constant FINGERPRINT_SEEDS = 16;
+
     /// Builds the value of `seed` and checks that it packs and unpacks, reverting if it does
     /// not. It returns the value and the size of its packed form. It is its own call so that
     /// the memory it uses is freed when it returns, which is what lets `setUp` try many seeds.
@@ -142,6 +145,116 @@ contract FactoriesFuzzHarness {
         bytes memory packed = Merged.packRightPair(built);
         this.callUnpackMergedRightPair(packed);
         return (abi.encode(built), packed.length);
+    }
+
+    /// Says what the factory builds, by a hash of the values of its first seeds. Unlike the
+    /// bytecode of the harness it does not change with `pack` and `unpack`, so a seed that
+    /// failed is still met after a fix, and only goes stale when the factory builds something
+    /// else from the seed.
+    function fingerprintPrimitives() external pure returns (bytes32 hash) {
+        for (uint256 seed; seed < FINGERPRINT_SEEDS; ++seed) {
+            (Primitives memory built,) = fuzzPrimitives(seed);
+            hash = keccak256(abi.encode(hash, built));
+        }
+    }
+
+    /// Says what the factory builds, by a hash of the values of its first seeds. Unlike the
+    /// bytecode of the harness it does not change with `pack` and `unpack`, so a seed that
+    /// failed is still met after a fix, and only goes stale when the factory builds something
+    /// else from the seed.
+    function fingerprintSizes() external pure returns (bytes32 hash) {
+        for (uint256 seed; seed < FINGERPRINT_SEEDS; ++seed) {
+            (Sizes memory built,) = fuzzSizes(seed);
+            hash = keccak256(abi.encode(hash, built));
+        }
+    }
+
+    /// Says what the factory builds, by a hash of the values of its first seeds. Unlike the
+    /// bytecode of the harness it does not change with `pack` and `unpack`, so a seed that
+    /// failed is still met after a fix, and only goes stale when the factory builds something
+    /// else from the seed.
+    function fingerprintNested() external pure returns (bytes32 hash) {
+        for (uint256 seed; seed < FINGERPRINT_SEEDS; ++seed) {
+            (Nested memory built,) = fuzzNested(seed);
+            hash = keccak256(abi.encode(hash, built));
+        }
+    }
+
+    /// Says what the factory builds, by a hash of the values of its first seeds. Unlike the
+    /// bytecode of the harness it does not change with `pack` and `unpack`, so a seed that
+    /// failed is still met after a fix, and only goes stale when the factory builds something
+    /// else from the seed.
+    function fingerprintWithCustom() external pure returns (bytes32 hash) {
+        for (uint256 seed; seed < FINGERPRINT_SEEDS; ++seed) {
+            (WithCustom memory built,) = fuzzWithCustom(seed);
+            hash = keccak256(abi.encode(hash, built));
+        }
+    }
+
+    /// Says what the factory builds, by a hash of the values of its first seeds. Unlike the
+    /// bytecode of the harness it does not change with `pack` and `unpack`, so a seed that
+    /// failed is still met after a fix, and only goes stale when the factory builds something
+    /// else from the seed.
+    function fingerprintHoldsOpaque() external pure returns (bytes32 hash) {
+        for (uint256 seed; seed < FINGERPRINT_SEEDS; ++seed) {
+            (HoldsOpaque memory built,) = fuzzHoldsOpaque(seed);
+            hash = keccak256(abi.encode(hash, built));
+        }
+    }
+
+    /// Says what the factory builds, by a hash of the values of its first seeds. Unlike the
+    /// bytecode of the harness it does not change with `pack` and `unpack`, so a seed that
+    /// failed is still met after a fix, and only goes stale when the factory builds something
+    /// else from the seed.
+    function fingerprintWireHeader() external pure returns (bytes32 hash) {
+        for (uint256 seed; seed < FINGERPRINT_SEEDS; ++seed) {
+            (Wire.Header memory built,) = Wire.fuzzHeader(seed);
+            hash = keccak256(abi.encode(hash, built));
+        }
+    }
+
+    /// Says what the factory builds, by a hash of the values of its first seeds. Unlike the
+    /// bytecode of the harness it does not change with `pack` and `unpack`, so a seed that
+    /// failed is still met after a fix, and only goes stale when the factory builds something
+    /// else from the seed.
+    function fingerprintFileLevel() external pure returns (bytes32 hash) {
+        for (uint256 seed; seed < FINGERPRINT_SEEDS; ++seed) {
+            (FileLevel memory built,) = fuzzFileLevel(seed);
+            hash = keccak256(abi.encode(hash, built));
+        }
+    }
+
+    /// Says what the factory builds, by a hash of the values of its first seeds. Unlike the
+    /// bytecode of the harness it does not change with `pack` and `unpack`, so a seed that
+    /// failed is still met after a fix, and only goes stale when the factory builds something
+    /// else from the seed.
+    function fingerprintShadowedLength() external pure returns (bytes32 hash) {
+        for (uint256 seed; seed < FINGERPRINT_SEEDS; ++seed) {
+            (ShadowedLength memory built,) = fuzzShadowedLength(seed);
+            hash = keccak256(abi.encode(hash, built));
+        }
+    }
+
+    /// Says what the factory builds, by a hash of the values of its first seeds. Unlike the
+    /// bytecode of the harness it does not change with `pack` and `unpack`, so a seed that
+    /// failed is still met after a fix, and only goes stale when the factory builds something
+    /// else from the seed.
+    function fingerprintMergedLeftPair() external pure returns (bytes32 hash) {
+        for (uint256 seed; seed < FINGERPRINT_SEEDS; ++seed) {
+            (Left.Pair memory built,) = Merged.fuzzLeftPair(seed);
+            hash = keccak256(abi.encode(hash, built));
+        }
+    }
+
+    /// Says what the factory builds, by a hash of the values of its first seeds. Unlike the
+    /// bytecode of the harness it does not change with `pack` and `unpack`, so a seed that
+    /// failed is still met after a fix, and only goes stale when the factory builds something
+    /// else from the seed.
+    function fingerprintMergedRightPair() external pure returns (bytes32 hash) {
+        for (uint256 seed; seed < FINGERPRINT_SEEDS; ++seed) {
+            (Right.Pair memory built,) = Merged.fuzzRightPair(seed);
+            hash = keccak256(abi.encode(hash, built));
+        }
     }
 
     function callPackPrimitives(Primitives memory value) external pure returns (bytes memory) {
@@ -244,6 +357,11 @@ abstract contract FactoriesFuzzBase is Test {
     /// ordering the seeds, and it is not kept.
     uint256[] internal _sizes;
 
+    /// What the factory of this test builds, as `fingerprint` of the harness says. `setUp` sets it
+    /// first, and it is part of where the failures are kept, because a seed only means something
+    /// for the factory that it was found with.
+    bytes32 internal _fingerprint;
+
     error NoAcceptedSeed(string name);
 
     /// Adds `seed` to `_seeds` behind every seed whose value packs to no more than `size`.
@@ -278,6 +396,22 @@ abstract contract FactoriesFuzzBase is Test {
         }
         vm.createDir("cache/fuzz-seeds", true);
         vm.writeFile(_seedsPath(name), string.concat(list, "]"));
+        _pruneSeeds(name);
+    }
+
+    /// Removes the seed files of `name` that belong to an earlier harness, which nothing reads
+    /// again. Other test contracts keep theirs. Another run may remove the same file, so a
+    /// file that is already gone is fine.
+    function _pruneSeeds(string memory name) internal {
+        string memory prefix = string.concat("cache/fuzz-seeds/", name, ".");
+        string memory key = vm.toString(_seedsKey());
+        VmSafe.DirEntry[] memory entries = vm.readDir("cache/fuzz-seeds");
+        for (uint256 i; i < entries.length; ++i) {
+            string memory path = entries[i].path;
+            if (vm.contains(path, prefix) && !vm.contains(path, key)) {
+                _removeFile(path);
+            }
+        }
     }
 
     /// Notes that the run of `seed` has started. A run that finishes takes the note back, so one
@@ -291,7 +425,11 @@ abstract contract FactoriesFuzzBase is Test {
     /// and so can two of the same seed, which end the same way since a run only depends on its
     /// seed. The other may have taken the note back already, and that is fine.
     function _clearFailed(string memory name, uint256 seed) internal {
-        string memory path = string.concat(_failuresDir(name), "/", vm.toString(seed));
+        _removeFile(string.concat(_failuresDir(name), "/", vm.toString(seed)));
+    }
+
+    /// Removes `path`, and does not mind that it is gone already, which a low level call allows.
+    function _removeFile(string memory path) internal {
         // solhint-disable-next-line avoid-low-level-calls
         (bool removed,) = address(vm).call(abi.encodeCall(VmSafe.removeFile, (path)));
         if (!removed) {
@@ -312,18 +450,23 @@ abstract contract FactoriesFuzzBase is Test {
         }
     }
 
-    /// Where the seeds of the test contract `name` are kept. The name of the file has a hash of
-    /// the harness, which holds the factory, `pack` and `unpack`, and of the number of attempts,
-    /// so a change to any of them starts from scratch.
-    function _seedsPath(string memory name) internal pure returns (string memory) {
-        bytes32 key = keccak256(abi.encodePacked(type(FactoriesFuzzHarness).creationCode, FIXTURE_ATTEMPTS));
-        return string.concat("cache/fuzz-seeds/", name, ".", vm.toString(key), ".json");
+    /// Where the failures of the test contract `name` are kept, as one empty file for each seed.
+    /// The directory has the fingerprint of the factory, so seeds of an earlier factory, which
+    /// would mean other values now, are not run again. They are for debugging on one machine, so
+    /// they are not part of the repository, and they are not removed.
+    function _failuresDir(string memory name) internal view returns (string memory) {
+        return string.concat("cache/fuzz-failures/", name, ".", vm.toString(_fingerprint));
     }
 
-    /// Where the failures of the test contract `name` are kept, as one empty file for each seed.
-    /// They are for debugging on one machine, so they are not part of the repository.
-    function _failuresDir(string memory name) internal pure returns (string memory) {
-        return string.concat("cache/fuzz-failures/", name);
+    /// Where the seeds of the test contract `name` are kept, in a file named after `_seedsKey`.
+    function _seedsPath(string memory name) internal pure returns (string memory) {
+        return string.concat("cache/fuzz-seeds/", name, ".", vm.toString(_seedsKey()), ".json");
+    }
+
+    /// A hash of the harness, which holds the factory, `pack` and `unpack`, and of the number of
+    /// attempts, so a change to any of them starts from scratch.
+    function _seedsKey() internal pure returns (bytes32) {
+        return keccak256(abi.encodePacked(type(FactoriesFuzzHarness).creationCode, FIXTURE_ATTEMPTS));
     }
 
     /// A revert with no data comes from a generated `assert` that rejects the value, which
@@ -354,6 +497,7 @@ contract FactoriesPrimitivesFuzzTest is FactoriesFuzzBase {
     /// notes of the runs of the first. The seeds are kept under `cache/fuzz-failures`, which is
     /// not part of the repository, and one leaves once it passes.
     function setUp() public {
+        _fingerprint = _harness.fingerprintPrimitives();
         uint256[] memory failed = _failedSeeds(TEST_NAME);
         for (uint256 i; i < failed.length; ++i) {
             _roundTrip(failed[i]);
@@ -410,7 +554,7 @@ contract FactoriesPrimitivesFuzzTest is FactoriesFuzzBase {
 /// Round trip test of `Sizes`. The value is rebuilt from its seed with gas metering
 /// paused, so the gas of the test is the gas of `pack`, `unpack` and the checks.
 contract FactoriesSizesFuzzTest is FactoriesFuzzBase {
-    string public constant TEST_NAME ="FactoriesSizesFuzzTest";
+    string public constant TEST_NAME = "FactoriesSizesFuzzTest";
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
@@ -423,6 +567,7 @@ contract FactoriesSizesFuzzTest is FactoriesFuzzBase {
     /// notes of the runs of the first. The seeds are kept under `cache/fuzz-failures`, which is
     /// not part of the repository, and one leaves once it passes.
     function setUp() public {
+        _fingerprint = _harness.fingerprintSizes();
         uint256[] memory failed = _failedSeeds(TEST_NAME);
         for (uint256 i; i < failed.length; ++i) {
             _roundTrip(failed[i]);
@@ -479,7 +624,7 @@ contract FactoriesSizesFuzzTest is FactoriesFuzzBase {
 /// Round trip test of `Nested`. The value is rebuilt from its seed with gas metering
 /// paused, so the gas of the test is the gas of `pack`, `unpack` and the checks.
 contract FactoriesNestedFuzzTest is FactoriesFuzzBase {
-    string public constant TEST_NAME ="FactoriesNestedFuzzTest";
+    string public constant TEST_NAME = "FactoriesNestedFuzzTest";
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
@@ -492,6 +637,7 @@ contract FactoriesNestedFuzzTest is FactoriesFuzzBase {
     /// notes of the runs of the first. The seeds are kept under `cache/fuzz-failures`, which is
     /// not part of the repository, and one leaves once it passes.
     function setUp() public {
+        _fingerprint = _harness.fingerprintNested();
         uint256[] memory failed = _failedSeeds(TEST_NAME);
         for (uint256 i; i < failed.length; ++i) {
             _roundTrip(failed[i]);
@@ -548,7 +694,7 @@ contract FactoriesNestedFuzzTest is FactoriesFuzzBase {
 /// Round trip test of `WithCustom`. The value is rebuilt from its seed with gas metering
 /// paused, so the gas of the test is the gas of `pack`, `unpack` and the checks.
 contract FactoriesWithCustomFuzzTest is FactoriesFuzzBase {
-    string public constant TEST_NAME ="FactoriesWithCustomFuzzTest";
+    string public constant TEST_NAME = "FactoriesWithCustomFuzzTest";
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
@@ -561,6 +707,7 @@ contract FactoriesWithCustomFuzzTest is FactoriesFuzzBase {
     /// notes of the runs of the first. The seeds are kept under `cache/fuzz-failures`, which is
     /// not part of the repository, and one leaves once it passes.
     function setUp() public {
+        _fingerprint = _harness.fingerprintWithCustom();
         uint256[] memory failed = _failedSeeds(TEST_NAME);
         for (uint256 i; i < failed.length; ++i) {
             _roundTrip(failed[i]);
@@ -616,7 +763,7 @@ contract FactoriesWithCustomFuzzTest is FactoriesFuzzBase {
 /// Round trip test of `HoldsOpaque`. The value is rebuilt from its seed with gas metering
 /// paused, so the gas of the test is the gas of `pack`, `unpack` and the checks.
 contract FactoriesHoldsOpaqueFuzzTest is FactoriesFuzzBase {
-    string public constant TEST_NAME ="FactoriesHoldsOpaqueFuzzTest";
+    string public constant TEST_NAME = "FactoriesHoldsOpaqueFuzzTest";
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
@@ -629,6 +776,7 @@ contract FactoriesHoldsOpaqueFuzzTest is FactoriesFuzzBase {
     /// notes of the runs of the first. The seeds are kept under `cache/fuzz-failures`, which is
     /// not part of the repository, and one leaves once it passes.
     function setUp() public {
+        _fingerprint = _harness.fingerprintHoldsOpaque();
         uint256[] memory failed = _failedSeeds(TEST_NAME);
         for (uint256 i; i < failed.length; ++i) {
             _roundTrip(failed[i]);
@@ -685,7 +833,7 @@ contract FactoriesHoldsOpaqueFuzzTest is FactoriesFuzzBase {
 /// Round trip test of `Wire.Header`. The value is rebuilt from its seed with gas metering
 /// paused, so the gas of the test is the gas of `pack`, `unpack` and the checks.
 contract FactoriesWireHeaderFuzzTest is FactoriesFuzzBase {
-    string public constant TEST_NAME ="FactoriesWireHeaderFuzzTest";
+    string public constant TEST_NAME = "FactoriesWireHeaderFuzzTest";
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
@@ -698,6 +846,7 @@ contract FactoriesWireHeaderFuzzTest is FactoriesFuzzBase {
     /// notes of the runs of the first. The seeds are kept under `cache/fuzz-failures`, which is
     /// not part of the repository, and one leaves once it passes.
     function setUp() public {
+        _fingerprint = _harness.fingerprintWireHeader();
         uint256[] memory failed = _failedSeeds(TEST_NAME);
         for (uint256 i; i < failed.length; ++i) {
             _roundTrip(failed[i]);
@@ -754,7 +903,7 @@ contract FactoriesWireHeaderFuzzTest is FactoriesFuzzBase {
 /// Round trip test of `FileLevel`. The value is rebuilt from its seed with gas metering
 /// paused, so the gas of the test is the gas of `pack`, `unpack` and the checks.
 contract FactoriesFileLevelFuzzTest is FactoriesFuzzBase {
-    string public constant TEST_NAME ="FactoriesFileLevelFuzzTest";
+    string public constant TEST_NAME = "FactoriesFileLevelFuzzTest";
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
@@ -767,6 +916,7 @@ contract FactoriesFileLevelFuzzTest is FactoriesFuzzBase {
     /// notes of the runs of the first. The seeds are kept under `cache/fuzz-failures`, which is
     /// not part of the repository, and one leaves once it passes.
     function setUp() public {
+        _fingerprint = _harness.fingerprintFileLevel();
         uint256[] memory failed = _failedSeeds(TEST_NAME);
         for (uint256 i; i < failed.length; ++i) {
             _roundTrip(failed[i]);
@@ -823,7 +973,7 @@ contract FactoriesFileLevelFuzzTest is FactoriesFuzzBase {
 /// Round trip test of `ShadowedLength`. The value is rebuilt from its seed with gas metering
 /// paused, so the gas of the test is the gas of `pack`, `unpack` and the checks.
 contract FactoriesShadowedLengthFuzzTest is FactoriesFuzzBase {
-    string public constant TEST_NAME ="FactoriesShadowedLengthFuzzTest";
+    string public constant TEST_NAME = "FactoriesShadowedLengthFuzzTest";
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
@@ -836,6 +986,7 @@ contract FactoriesShadowedLengthFuzzTest is FactoriesFuzzBase {
     /// notes of the runs of the first. The seeds are kept under `cache/fuzz-failures`, which is
     /// not part of the repository, and one leaves once it passes.
     function setUp() public {
+        _fingerprint = _harness.fingerprintShadowedLength();
         uint256[] memory failed = _failedSeeds(TEST_NAME);
         for (uint256 i; i < failed.length; ++i) {
             _roundTrip(failed[i]);
@@ -892,7 +1043,7 @@ contract FactoriesShadowedLengthFuzzTest is FactoriesFuzzBase {
 /// Round trip test of `Left.Pair`. The value is rebuilt from its seed with gas metering
 /// paused, so the gas of the test is the gas of `pack`, `unpack` and the checks.
 contract FactoriesMergedLeftPairFuzzTest is FactoriesFuzzBase {
-    string public constant TEST_NAME ="FactoriesMergedLeftPairFuzzTest";
+    string public constant TEST_NAME = "FactoriesMergedLeftPairFuzzTest";
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
@@ -905,6 +1056,7 @@ contract FactoriesMergedLeftPairFuzzTest is FactoriesFuzzBase {
     /// notes of the runs of the first. The seeds are kept under `cache/fuzz-failures`, which is
     /// not part of the repository, and one leaves once it passes.
     function setUp() public {
+        _fingerprint = _harness.fingerprintMergedLeftPair();
         uint256[] memory failed = _failedSeeds(TEST_NAME);
         for (uint256 i; i < failed.length; ++i) {
             _roundTrip(failed[i]);
@@ -961,7 +1113,7 @@ contract FactoriesMergedLeftPairFuzzTest is FactoriesFuzzBase {
 /// Round trip test of `Right.Pair`. The value is rebuilt from its seed with gas metering
 /// paused, so the gas of the test is the gas of `pack`, `unpack` and the checks.
 contract FactoriesMergedRightPairFuzzTest is FactoriesFuzzBase {
-    string public constant TEST_NAME ="FactoriesMergedRightPairFuzzTest";
+    string public constant TEST_NAME = "FactoriesMergedRightPairFuzzTest";
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
@@ -974,6 +1126,7 @@ contract FactoriesMergedRightPairFuzzTest is FactoriesFuzzBase {
     /// notes of the runs of the first. The seeds are kept under `cache/fuzz-failures`, which is
     /// not part of the repository, and one leaves once it passes.
     function setUp() public {
+        _fingerprint = _harness.fingerprintMergedRightPair();
         uint256[] memory failed = _failedSeeds(TEST_NAME);
         for (uint256 i; i < failed.length; ++i) {
             _roundTrip(failed[i]);
