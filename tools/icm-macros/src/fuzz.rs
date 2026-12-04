@@ -13,7 +13,9 @@
 //! itself, such as a struct that has no macros of its own. The function takes the stream state
 //! and returns the value and the advanced state, exactly like a generated factory:
 //! `function name(uint256 seed) pure returns (T memory value, uint256 next)`. The state it is
-//! handed has already been stepped, so it can be used as it is.
+//! handed has already been stepped, so it can be used as it is. A field that `#[pack(ignore)]` or
+//! `#[unpack(default)]` skips may not have a `method`: it is not in the bytes, so a value built
+//! for it could not come back from a round trip. That is an error.
 //!
 //! The factory is `function fuzz{Name}(uint256 seed) internal pure returns (Name memory,
 //! uint256)`, placed next to the struct's `pack` function, with no visibility keyword at file
@@ -25,6 +27,7 @@
 //! does not exist is reported by `solc`, against that annotation.
 
 mod builder;
+mod gen_tests;
 mod hooks;
 
 use std::collections::HashSet;
@@ -34,6 +37,7 @@ use solar::sema::Gcx;
 use solar::sema::hir::{ContractId, StructId};
 
 use builder::{Call, Emitter, FactoryName, FactoryNames, fuzz_fn_name};
+pub use gen_tests::derive_fuzz_tests_with;
 pub use hooks::FieldArgs;
 
 use crate::common::{insertion_point, trigger_location};
@@ -51,6 +55,24 @@ pub fn record_fuzz_annotations(
             .map_err(foundry_compilers::error::SolcError::msg)?;
         let fields = hooks::parse_fields(ctx, struct_def, data)
             .map_err(foundry_compilers::error::SolcError::msg)?;
+        // `pack` and `unpack` have recorded their fields by now. A field that either of them skips
+        // is not in the bytes, so a value built for it would never come back from a round trip.
+        let key = MacroKey::from_span(ctx, struct_def.source, struct_def.span)
+            .map_err(foundry_compilers::error::SolcError::msg)?;
+        if let Some(record) = state.get(key) {
+            for (index, (&field_id, args)) in struct_def.fields.iter().zip(&fields).enumerate() {
+                if args.method.is_some() && record.skipped_in_any_direction(index) {
+                    let field = ctx.hir.variable(field_id);
+                    let name = field.name.as_ref().map_or("?", |name| name.as_str());
+                    return Err(foundry_compilers::error::SolcError::msg(format!(
+                        "field `{name}` of `{}` has `#[fuzz(method)]` but is skipped by \
+                         `#[pack(ignore)]` or `#[unpack(default)]`; a value that is not in the \
+                         bytes cannot be built for a round trip, so drop one of them",
+                        struct_def.name
+                    )));
+                }
+            }
+        }
         if ignored || fields.iter().any(|field| *field != FieldArgs::default()) {
             state.record_fuzz(ctx, struct_def, ignored, fields)?;
         }
@@ -72,7 +94,7 @@ pub fn derive_fuzz_with(
     ctx: &Gcx,
     data: &mut PreprocessingData<'_>,
     state: &PackState,
-) -> foundry_compilers::error::Result<()> {
+) -> foundry_compilers::error::Result<Vec<StructId>> {
     // Factories are named after the pack function of their struct, so that a `name` override on
     // `#[pack]` keeps them apart too. A factory calls the ones of the structs it contains, so
     // every name has to be known before any emitter is built.
@@ -118,14 +140,15 @@ pub fn derive_fuzz_with(
 type Candidate<'a, 'hir> = (StructId, Option<ContractId>, Emitter<'a, 'hir>);
 
 /// Inserts the factory of every candidate in `buildable`, and reports on stderr the ones that are
-/// not, with the struct that is in their way.
+/// not, with the struct that is in their way. Returns the structs that got one.
 fn emit_factories(
     ctx: &Gcx,
     data: &mut PreprocessingData<'_>,
     candidates: Vec<Candidate<'_, '_>>,
     buildable: &HashSet<StructId>,
     fn_names: &FactoryNames,
-) -> foundry_compilers::error::Result<()> {
+) -> foundry_compilers::error::Result<Vec<StructId>> {
+    let mut emitted = Vec::new();
     for (id, placed_in, emitter) in candidates {
         let struct_def = ctx.hir.strukt(id);
         if !buildable.contains(&id) {
@@ -185,8 +208,9 @@ fn emit_factories(
                     .map_err(foundry_compilers::error::SolcError::msg)?;
             }
         }
+        emitted.push(id);
     }
-    Ok(())
+    Ok(emitted)
 }
 
 /// The candidates that can get a factory: those whose calls all go to candidates that can.

@@ -50,7 +50,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             tools/icm-macros/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('tools/icm-macros/Cargo.lock', 'tools/icm-macros/Cargo.toml', 'tools/icm-macros/src/**') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('tools/icm-macros/Cargo.lock', 'tools/icm-macros/Cargo.toml', 'tools/icm-macros/src/**', 'tools/icm-macros/templates/**') }}
           restore-keys: ${{ runner.os }}-cargo-
 
       - name: Format
@@ -85,7 +85,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             tools/icm-macros/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('tools/icm-macros/Cargo.lock', 'tools/icm-macros/Cargo.toml', 'tools/icm-macros/src/**') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('tools/icm-macros/Cargo.lock', 'tools/icm-macros/Cargo.toml', 'tools/icm-macros/src/**', 'tools/icm-macros/templates/**') }}
           restore-keys: ${{ runner.os }}-cargo-
 
       - name: Build
@@ -125,7 +125,26 @@ jobs:
       - name: Setup reforge
         uses: ./.github/actions/setup-reforge
 
+      # File names carry a hash of the harness, so stale entries are never used.
+      - name: Cache fuzz test seeds
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz-cache/seeds
+          key: ${{ runner.os }}-fuzz-seeds-macros-${{ hashFiles('tools/icm-macros/testing/**/*.sol', 'tools/icm-macros/templates/**', 'tools/icm-macros/src/**', 'tools/icm-macros/Cargo.toml', 'tools/icm-macros/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-fuzz-seeds-macros-
+
       - name: Run Solidity tests
         run: |
           export PATH=$PATH:$HOME/.foundry/bin:$HOME/.local/bin
           FOUNDRY_PROFILE=macros reforge test
+
+      - name: Fail if generated fuzz tests are out of date
+        run: |
+          # git diff alone ignores untracked files, so a newly generated file that was
+          # never committed would pass. git status covers modified, deleted and untracked.
+          if [ -n "$(git status --porcelain -uall -- '*/tests/generated/*')" ]; then
+            git status --short -uall -- '*/tests/generated/*'
+            git --no-pager diff -- '*/tests/generated/*'
+            echo 'Generated fuzz tests are out of date. Run FOUNDRY_PROFILE=macros reforge test (twice if a file is new) and commit the results.'
+            exit 1
+          fi

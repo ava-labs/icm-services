@@ -7,6 +7,12 @@ pub(crate) use comment::{annotation_text, split_args};
 
 use reforge::{MacroOriginalLocation, OriginalOffset};
 use solar::ast::{ElementaryType, Span};
+
+/// The revert reason of a generated assertion that fails. The generated fuzz tests compare a
+/// revert against it, to tell a value that `pack` or `unpack` rejects by design, which they skip,
+/// from a revert that is a bug, which they report. Nothing else may use it.
+pub const ASSERT_MESSAGE: &str = "icm-macros: assertion failed";
+
 use solar::sema::Gcx;
 use solar::sema::hir::{ContractId, ItemId, SourceId};
 

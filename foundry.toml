@@ -9,6 +9,10 @@ libs = ['lib']
 bytecode_hash = "none"
 optimizer = true
 optimizer_runs = 200
+# The generated fuzz tests keep the seeds they accept, and the seeds that failed, here between runs.
+fs_permissions = [
+    { access = "read-write", path = "./fuzz-cache" },
+]
 
 [profile.common]
 src = 'icm-contracts/common/'

@@ -32,6 +32,19 @@ for file in "$REPO_PATH"/tools/icm-macros/testing/*/expected/*.sol; do
     fi
 done
 
+# Generated fuzz tests import forge-std and are resolved from the repo root.
+cd "$REPO_PATH"
+for file in icm-macros/testing/*/expected/tests/generated/*.sol; do
+    if output=$(solc --via-ir --bin --base-path . --include-path lib \
+        @forge-std=lib/forge-std/src "$file" 2>&1); then
+        echo "ok      $file"
+    else
+        echo "FAILED  $file" >&2
+        echo "$output" >&2
+        failed=1
+    fi
+done
+
 if [ "$failed" -ne 0 ]; then
     echo "error: at least one macro fixture does not compile" >&2
     exit 1

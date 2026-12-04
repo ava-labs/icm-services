@@ -217,6 +217,15 @@ library Right {
 
 library Merged {}
 
+// A private function of a library cannot be called from the generated test, so it gets none.
+// #[pack(contract="Sealed", visibility="private")]
+// #[unpack(contract="Sealed", visibility="private")]
+struct Hidden {
+    uint64 value;
+}
+
+library Sealed {}
+
 function fuzzOpaque(uint256 seed) pure returns (Opaque memory opaque, uint256 next) {
     next = seed;
     opaque.data = abi.encodePacked(next);
