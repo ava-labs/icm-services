@@ -787,9 +787,9 @@ fn negative_length_guard(fn_name: &str, var: &str, length_type: LengthType, sep:
 /// assertion expression cannot collide with names in adjacent assertion scopes.
 fn emit_assert(comment: &str, expr: &str) -> String {
     if comment.is_empty() {
-        format!("{{\nrequire({expr});\n}}")
+        format!("{{\nrequire({expr}, \"{ASSERT_MESSAGE}\");\n}}")
     } else {
-        format!("{{\n{comment}\nrequire({expr});\n}}")
+        format!("{{\n{comment}\nrequire({expr}, \"{ASSERT_MESSAGE}\");\n}}")
     }
 }
 

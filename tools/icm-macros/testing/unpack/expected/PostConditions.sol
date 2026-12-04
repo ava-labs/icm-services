@@ -89,7 +89,7 @@ library PackMethods {
                 }
                 inner[i] = inner_1;
                 {
-                    require(inner_1.value > 0);
+                    require(inner_1.value > 0, "icm-macros: assertion failed");
                 }
                 unchecked {
                     ++i;
@@ -98,7 +98,7 @@ library PackMethods {
         }
         result.inner = inner;
         {
-            require(inner.length > 0);
+            require(inner.length > 0, "icm-macros: assertion failed");
         }
         Method memory method;
         {
@@ -108,10 +108,10 @@ library PackMethods {
         }
         result.method = method;
         {
-            require(method.flag);
+            require(method.flag, "icm-macros: assertion failed");
         }
         {
-            require(result.Bytes.length == bytes(result.String).length);
+            require(result.Bytes.length == bytes(result.String).length, "icm-macros: assertion failed");
         }
         return (_initial_length - data.length, result);
         /* solhint-enable var-name-mixedcase */
@@ -137,7 +137,7 @@ library PackMethods {
         }
         result.value = value;
         {
-            require(value < 10);
+            require(value < 10, "icm-macros: assertion failed");
         }
         uint256 _final_length;
         assembly { _final_length := mload(data) }
@@ -173,11 +173,11 @@ library PackMethods {
         {
             // the payload must be
             // non-empty
-            require(result.data.length > 0);
+            require(result.data.length > 0, "icm-macros: assertion failed");
         }
         {
             // and must be an even number of bytes
-            require(result.data.length % 2 == 0);
+            require(result.data.length % 2 == 0, "icm-macros: assertion failed");
         }
         return (_initial_length - _final_length, result);
         /* solhint-enable no-inline-assembly */
