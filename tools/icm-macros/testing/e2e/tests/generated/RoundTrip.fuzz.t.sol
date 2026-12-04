@@ -387,15 +387,22 @@ abstract contract RoundTripFuzzBase is Test {
     /// Where the seeds of the test contract `name` are kept, in a file named after `_seedsKey`.
     function _seedsPath(
         string memory name
-    ) internal pure returns (string memory) {
+    ) internal view returns (string memory) {
         return string.concat("fuzz-cache/seeds/", name, ".", vm.toString(_seedsKey()), ".json");
     }
 
-    /// A hash of the harness, which holds the factory, `pack` and `unpack`, and of the number of
-    /// attempts, so a change to any of them starts from scratch.
-    function _seedsKey() internal pure returns (bytes32) {
-        return
-            keccak256(abi.encodePacked(type(RoundTripFuzzHarness).creationCode, FIXTURE_ATTEMPTS));
+    /// A hash of the harness, which holds the factory, `pack` and `unpack`, of the libraries they
+    /// are in, and of the number of attempts, so a change to any of them starts from scratch. The
+    /// libraries are hashed by their deployed code, because a public function of a library runs by
+    /// `DELEGATECALL` and is not part of the code of the harness.
+    function _seedsKey() internal view returns (bytes32) {
+        return keccak256(
+            abi.encodePacked(
+                type(RoundTripFuzzHarness).creationCode,
+                FIXTURE_ATTEMPTS,
+                address(RoundTrip).codehash
+            )
+        );
     }
 
     /// A revert with the reason of a generated `assert` is a value that `pack` or `unpack`
