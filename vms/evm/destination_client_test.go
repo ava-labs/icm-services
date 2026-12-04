@@ -11,12 +11,14 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ava-labs/avalanchego/utils/logging"
 	avalancheWarp "github.com/ava-labs/avalanchego/vms/platformvm/warp"
 	basecfg "github.com/ava-labs/icm-services/config"
+	"github.com/ava-labs/icm-services/peers/clients"
 	"github.com/ava-labs/icm-services/relayer/config"
 	"github.com/ava-labs/icm-services/utils"
 	mock_ethclient "github.com/ava-labs/icm-services/vms/evm/mocks"
@@ -371,6 +373,64 @@ func TestSendTxTimeoutDoesNotDeadlockSigner(t *testing.T) {
 		require.Equal(t, types.ReceiptStatusSuccessful, res.receipt.Status)
 	case <-time.After(utils.DefaultRPCTimeout):
 		require.FailNow(t, "signer worker deadlocked: second SendTx never completed after first timed out")
+	}
+}
+
+// TestGetPChainHeightForDestinationEpochCache verifies that the current epoch is fetched from the
+// ProposerVM once and then served from the cache until the epoch's duration has elapsed.
+func TestGetPChainHeightForDestinationEpochCache(t *testing.T) {
+	const (
+		epochDuration = time.Hour
+		pChainHeight  = uint64(100)
+		calls         = 3
+	)
+	testCases := []struct {
+		name string
+		// epochStart is when the epoch that the ProposerVM reports started.
+		epochStart      time.Time
+		expectedFetches int64
+	}{
+		{
+			name:            "epoch within its duration is fetched once",
+			epochStart:      time.Now(),
+			expectedFetches: 1,
+		},
+		{
+			name:            "epoch past its duration is fetched every time",
+			epochStart:      time.Now().Add(-2 * epochDuration),
+			expectedFetches: calls,
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			var fetches atomic.Int64
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				fetches.Add(1)
+
+				// The ProposerVM reports the epoch's start time in seconds.
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(
+					w,
+					`{"jsonrpc":"2.0","id":1,"result":{"number":"7","startTime":"%d","pChainHeight":"%d"}}`,
+					test.epochStart.Unix(),
+					pChainHeight,
+				)
+			}))
+			t.Cleanup(server.Close)
+
+			destClient := destinationClient{
+				logger:         logging.NoLog{},
+				proposerClient: clients.NewProposerVMAPI(server.URL, "test-chain", &basecfg.APIConfig{}),
+				epochDuration:  epochDuration,
+			}
+			for i := 0; i < calls; i++ {
+				height, err := destClient.GetPChainHeightForDestination(context.Background())
+				require.NoError(t, err)
+				require.Equal(t, pChainHeight, height)
+			}
+			require.Equal(t, test.expectedFetches, fetches.Load())
+		})
 	}
 }
 
