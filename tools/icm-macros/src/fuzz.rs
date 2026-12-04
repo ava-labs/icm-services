@@ -13,7 +13,9 @@
 //! itself, such as a struct that has no macros of its own. The function takes the stream state
 //! and returns the value and the advanced state, exactly like a generated factory:
 //! `function name(uint256 seed) pure returns (T memory value, uint256 next)`. The state it is
-//! handed has already been stepped, so it can be used as it is.
+//! handed has already been stepped, so it can be used as it is. A field that `#[pack(ignore)]` or
+//! `#[unpack(default)]` skips may not have a `method`: it is not in the bytes, so a value built
+//! for it could not come back from a round trip. That is an error.
 //!
 //! The factory is `function fuzz{Name}(uint256 seed) internal pure returns (Name memory,
 //! uint256)`, placed next to the struct's `pack` function, with no visibility keyword at file
@@ -53,6 +55,24 @@ pub fn record_fuzz_annotations(
             .map_err(foundry_compilers::error::SolcError::msg)?;
         let fields = hooks::parse_fields(ctx, struct_def, data)
             .map_err(foundry_compilers::error::SolcError::msg)?;
+        // `pack` and `unpack` have recorded their fields by now. A field that either of them skips
+        // is not in the bytes, so a value built for it would never come back from a round trip.
+        let key = MacroKey::from_span(ctx, struct_def.source, struct_def.span)
+            .map_err(foundry_compilers::error::SolcError::msg)?;
+        if let Some(record) = state.get(key) {
+            for (index, (&field_id, args)) in struct_def.fields.iter().zip(&fields).enumerate() {
+                if args.method.is_some() && record.skipped_in_any_direction(index) {
+                    let field = ctx.hir.variable(field_id);
+                    let name = field.name.as_ref().map_or("?", |name| name.as_str());
+                    return Err(foundry_compilers::error::SolcError::msg(format!(
+                        "field `{name}` of `{}` has `#[fuzz(method)]` but is skipped by \
+                         `#[pack(ignore)]` or `#[unpack(default)]`; a value that is not in the \
+                         bytes cannot be built for a round trip, so drop one of them",
+                        struct_def.name
+                    )));
+                }
+            }
+        }
         if ignored || fields.iter().any(|field| *field != FieldArgs::default()) {
             state.record_fuzz(ctx, struct_def, ignored, fields)?;
         }
