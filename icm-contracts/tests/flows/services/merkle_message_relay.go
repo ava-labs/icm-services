@@ -150,12 +150,8 @@ func MerkleMessageRelay(
 	relayerConfigPath := utils.WriteRelayerConfig(log, relayerConfig, utils.DefaultRelayerCfgFname)
 
 	log.Info("Starting relayer")
-	relayerCleanup, readyChan := utils.RunRelayerExecutable(ctx, log, relayerConfigPath, relayerConfig)
+	relayerCleanup := utils.StartRelayer(ctx, log, relayerConfigPath, relayerConfig)
 	defer relayerCleanup()
-
-	startupCtx, startupCancel := context.WithTimeout(ctx, 60*time.Second)
-	defer startupCancel()
-	utils.WaitForChannelClose(startupCtx, readyChan)
 
 	// =========================================================================
 	// Wait for the relayer's Merkle updater to register the L1 validator set on Ethereum

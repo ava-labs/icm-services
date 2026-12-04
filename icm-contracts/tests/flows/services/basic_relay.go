@@ -67,18 +67,8 @@ func BasicRelay(
 	log.Info("Test Relaying from Subnet A to Subnet B")
 
 	log.Info("Starting the relayer")
-	relayerCleanup, readyChan := utils.RunRelayerExecutable(
-		ctx,
-		log,
-		relayerConfigPath,
-		relayerConfig,
-	)
+	relayerCleanup := utils.StartRelayer(ctx, log, relayerConfigPath, relayerConfig)
 	defer relayerCleanup()
-
-	// Wait for relayer to start up
-	startupCtx, startupCancel := context.WithTimeout(ctx, 60*time.Second)
-	defer startupCancel()
-	utils.WaitForChannelClose(startupCtx, readyChan)
 
 	log.Info("Sending transaction from Subnet A to Subnet B")
 	utils.RelayBasicMessage(
@@ -154,19 +144,8 @@ func BasicRelay(
 
 	// Run the relayer
 	log.Info("Creating new relayer instance to test already delivered message")
-	relayerCleanup, readyChan = utils.RunRelayerExecutable(
-		ctx,
-		log,
-		relayerConfigPath,
-		relayerConfig,
-	)
+	relayerCleanup = utils.StartRelayer(ctx, log, relayerConfigPath, relayerConfig)
 	defer relayerCleanup()
-
-	// Wait for relayer to start up
-	log.Info("Waiting for the relayer to start up")
-	startupCtx, startupCancel = context.WithTimeout(ctx, 60*time.Second)
-	defer startupCancel()
-	utils.WaitForChannelClose(startupCtx, readyChan)
 
 	// We should not receive a new block on subnet B, since the relayer should have
 	// seen the Teleporter message was already delivered.

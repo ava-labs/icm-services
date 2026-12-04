@@ -5,11 +5,13 @@ package utils
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"os"
@@ -45,6 +47,12 @@ const (
 	DefaultRelayerCfgFname             = "relayer-config.json"
 	DefaultSignatureAggregatorCfgFname = "signature-aggregator-config.json"
 	DBUpdateSeconds                    = 1
+
+	// startupTimeout is how long StartRelayer and StartSignatureAggregator wait for the application
+	// to report that it is healthy. It covers the slowest start-up in the suites: a signature
+	// aggregator whose health check waits for connections to a quorum of the validators of both the
+	// primary network and a tracked L1.
+	startupTimeout = 60 * time.Second
 )
 
 func BuildAllExecutables(ctx context.Context, log logging.Logger) {
@@ -105,6 +113,82 @@ func RunSignatureAggregatorExecutable(
 		aggregatorCancel()
 		<-aggregatorCtx.Done()
 	}, readyChan
+}
+
+// StartRelayer runs the relayer and waits for it to report that it is healthy, failing the test
+// if it does not within [startupTimeout]. The returned function stops the relayer.
+func StartRelayer(
+	ctx context.Context,
+	log logging.Logger,
+	relayerConfigPath string,
+	relayerConfig relayercfg.Config,
+) context.CancelFunc {
+	cleanup, readyChan := RunRelayerExecutable(ctx, log, relayerConfigPath, relayerConfig)
+	return waitForStartup(ctx, log, "icm-relayer", cleanup, readyChan)
+}
+
+// StartSignatureAggregator runs the signature aggregator and waits for it to report that it is
+// healthy, failing the test if it does not within [startupTimeout]. The returned function stops
+// the signature aggregator.
+func StartSignatureAggregator(
+	ctx context.Context,
+	log logging.Logger,
+	configPath string,
+	config signatureaggregatorcfg.Config,
+) context.CancelFunc {
+	cleanup, readyChan := RunSignatureAggregatorExecutable(ctx, log, configPath, config)
+	return waitForStartup(ctx, log, "signature-aggregator", cleanup, readyChan)
+}
+
+// waitForStartup waits up to [startupTimeout] for [readyChan] to be closed, and returns [cleanup]
+// for the caller to stop the application with. If the application does not start in time, the
+// test fails before the caller has [cleanup], so it is run here.
+func waitForStartup(
+	ctx context.Context,
+	log logging.Logger,
+	appName string,
+	cleanup context.CancelFunc,
+	readyChan <-chan struct{},
+) context.CancelFunc {
+	started := false
+	defer func() {
+		if !started {
+			cleanup()
+		}
+	}()
+
+	log.Info("Waiting for the application to start up", zap.String("appName", appName))
+	startupCtx, startupCancel := context.WithTimeout(ctx, startupTimeout)
+	defer startupCancel()
+	WaitForChannelClose(startupCtx, readyChan)
+	started = true
+	return cleanup
+}
+
+// PostJSON sends [body] to [url] as a JSON POST request and returns the response.
+func PostJSON(client *http.Client, url string, body any) *http.Response {
+	b, err := json.Marshal(body)
+	Expect(err).Should(BeNil())
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(b))
+	Expect(err).Should(BeNil())
+	req.Header.Set("Content-Type", "application/json")
+
+	res, err := client.Do(req)
+	Expect(err).Should(BeNil())
+	return res
+}
+
+// DecodeJSONResponse checks that [res] is a 200 OK response and decodes its JSON body.
+func DecodeJSONResponse[T any](res *http.Response) T {
+	defer res.Body.Close()
+	Expect(res.Status).Should(Equal("200 OK"))
+	body, err := io.ReadAll(res.Body)
+	Expect(err).Should(BeNil())
+
+	var response T
+	err = json.Unmarshal(body, &response)
+	Expect(err).Should(BeNil())
+	return response
 }
 
 func ReadHexTextFile(filename string) string {
@@ -608,18 +692,8 @@ func TriggerProcessMissedBlocks(
 	relayerConfigPath := WriteRelayerConfig(log, modifiedRelayerConfig, DefaultRelayerCfgFname)
 
 	log.Info("Starting the relayer")
-	relayerCleanup, readyChan := RunRelayerExecutable(
-		ctx,
-		log,
-		relayerConfigPath,
-		currentRelayerConfig,
-	)
+	relayerCleanup := StartRelayer(ctx, log, relayerConfigPath, currentRelayerConfig)
 	defer relayerCleanup()
-
-	// Wait for relayer to start up
-	startupCtx, startupCancel := context.WithTimeout(ctx, 60*time.Second)
-	defer startupCancel()
-	WaitForChannelClose(startupCtx, readyChan)
 
 	// Send a native transfer to trigger block production
 	SendNativeTransfer(ctx, sourceL1Info, fundedKey, fundedAddress, big.NewInt(1))
@@ -711,18 +785,8 @@ func TriggerProcessMissedBlocksV2(
 	relayerConfigPath := WriteRelayerConfig(log, modifiedRelayerConfig, DefaultRelayerCfgFname)
 
 	log.Info("Starting the relayer")
-	relayerCleanup, readyChan := RunRelayerExecutable(
-		ctx,
-		log,
-		relayerConfigPath,
-		currentRelayerConfig,
-	)
+	relayerCleanup := StartRelayer(ctx, log, relayerConfigPath, currentRelayerConfig)
 	defer relayerCleanup()
-
-	// Wait for relayer to start up
-	startupCtx, startupCancel := context.WithTimeout(ctx, 60*time.Second)
-	defer startupCancel()
-	WaitForChannelClose(startupCtx, readyChan)
 
 	// Send a native transfer to trigger block production
 	SendNativeTransfer(ctx, sourceL1Info, fundedKey, fundedAddress, big.NewInt(1))
