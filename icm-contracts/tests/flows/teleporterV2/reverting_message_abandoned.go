@@ -68,11 +68,8 @@ func RevertingMessageAbandoned(
 	relayerConfigPath := utils.WriteRelayerConfig(log, relayerConfig, utils.DefaultRelayerCfgFname)
 
 	log.Info("Starting the relayer")
-	relayerCleanup, readyChan := utils.RunRelayerExecutable(ctx, log, relayerConfigPath, relayerConfig)
+	relayerCleanup := utils.StartRelayer(ctx, log, relayerConfigPath, relayerConfig)
 	defer relayerCleanup()
-	startupCtx, startupCancel := context.WithTimeout(ctx, 60*time.Second)
-	defer startupCancel()
-	utils.WaitForChannelClose(startupCtx, readyChan)
 
 	log.Info("Relaying an ordinary message from L1 A to L1 B")
 	utils.RelayBasicMessageV2(ctx, log, teleporter, l1AInfo, l1BInfo, fundedKey, fundedAddress)
@@ -139,11 +136,8 @@ func RevertingMessageAbandoned(
 	relayerCleanup()
 	relayerConfig.ProcessMissedBlocks = true
 	relayerConfigPath = utils.WriteRelayerConfig(log, relayerConfig, utils.DefaultRelayerCfgFname)
-	relayerCleanup, readyChan = utils.RunRelayerExecutable(ctx, log, relayerConfigPath, relayerConfig)
+	relayerCleanup = utils.StartRelayer(ctx, log, relayerConfigPath, relayerConfig)
 	defer relayerCleanup()
-	startupCtx, startupCancel = context.WithTimeout(ctx, 60*time.Second)
-	defer startupCancel()
-	utils.WaitForChannelClose(startupCtx, readyChan)
 
 	Consistently(func() (float64, error) {
 		return utils.RevertingDeliveryCount(ctx, relayerConfig.MetricsPort)

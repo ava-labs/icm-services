@@ -196,17 +196,8 @@ func MerkleUpdater(
 	relayerConfigPath := utils.WriteRelayerConfig(log, relayerConfig, utils.DefaultRelayerCfgFname)
 
 	log.Info("Starting relayer")
-	relayerCleanup, readyChan := utils.RunRelayerExecutable(
-		ctx,
-		log,
-		relayerConfigPath,
-		relayerConfig,
-	)
+	relayerCleanup := utils.StartRelayer(ctx, log, relayerConfigPath, relayerConfig)
 	defer relayerCleanup()
-
-	startupCtx, startupCancel := context.WithTimeout(ctx, 60*time.Second)
-	defer startupCancel()
-	utils.WaitForChannelClose(startupCtx, readyChan)
 
 	log.Info("Relayer started, waiting for initial L1 validator set registration...")
 
