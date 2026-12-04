@@ -5,6 +5,7 @@
 
      name       the source's file name as part of a contract name, such as `ICM`
      attempts   how many seeds each test contract's `setUp` tries
+     assert_message  the revert reason of a generated `assert`, which `setUp` skips
      imports    one per source the file imports from, as `symbols` (already joined) and `path`
      cases      one per struct, each with
                   ident      the struct as part of a name, such as `WireHeader`
@@ -207,10 +208,11 @@ abstract contract {{ name }}FuzzBase is Test {
         );
     }
 
-    /// A revert with no data comes from a generated `assert` that rejects the value, which
-    /// `setUp` skips. Any other revert is a real failure and is passed on.
+    /// A revert with the reason of a generated `assert` is a value that `pack` or `unpack`
+    /// rejects by design, which `setUp` skips. Any other revert is a real failure and is passed
+    /// on, even one with no data, such as a slice past the end of the data.
     function _skipRejection(bytes memory reason) internal pure {
-        if (reason.length != 0) {
+        if (keccak256(reason) != keccak256(abi.encodeWithSignature("Error(string)", "{{ assert_message }}"))) {
             // solhint-disable-next-line no-inline-assembly
             assembly ("memory-safe") {
                 revert(add(reason, 0x20), mload(reason))

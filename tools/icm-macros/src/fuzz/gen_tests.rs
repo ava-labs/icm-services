@@ -10,8 +10,10 @@
 //! that the committed copy follows. A file that is not in the compile set yet is added to it.
 //!
 //! `setUp` tries a fixed number of seeds for each struct and keeps the ones whose value `pack` and
-//! `unpack` accept. A generated `assert` that rejects a value reverts with no data, and `setUp`
-//! skips such a seed. Any other revert is passed on, so a panic still fails.
+//! `unpack` accept. A generated `assert` that rejects a value reverts with
+//! [`ASSERT_MESSAGE`](crate::common::ASSERT_MESSAGE), and `setUp` skips such a seed. Any other
+//! revert is passed on, however empty its data, so a panic, a slice past the end of the data or a
+//! failed hand-written `require` still fails.
 //!
 //! Each test then takes one of the kept seeds, builds the value with the struct's factory, packs
 //! it, unpacks the result and checks that unpacking read every byte and that packing the unpacked
@@ -38,6 +40,7 @@ use solar::sema::Gcx;
 use solar::sema::hir::{ContractId, SourceId, StructId};
 
 use super::builder::fuzz_fn_name;
+use crate::common::ASSERT_MESSAGE;
 use crate::common::qualified_type_name_at;
 use crate::orchestrator::{FieldMode, ItemRecord, MacroKey, PackState};
 
@@ -356,6 +359,7 @@ const FIXTURE_ATTEMPTS: usize = 256;
 struct FileContext<'a> {
     name: &'a str,
     attempts: usize,
+    assert_message: &'a str,
     imports: Vec<ImportContext>,
     cases: Vec<CaseContext>,
 }
@@ -399,6 +403,7 @@ fn render(dir: &Path, name: &str, cases: &[TestCase]) -> eyre::Result<String> {
     let context = FileContext {
         name,
         attempts: FIXTURE_ATTEMPTS,
+        assert_message: ASSERT_MESSAGE,
         imports: imports
             .into_iter()
             .map(|(source, symbols)| ImportContext {
