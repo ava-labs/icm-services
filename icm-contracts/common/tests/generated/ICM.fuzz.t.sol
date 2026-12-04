@@ -11,6 +11,9 @@ import {ICM, ICMMessage} from "../../ICM.sol";
 /// Calls `pack` and `unpack` from outside, so that `calldata` can be passed and the bytes
 /// are copied on the way in.
 contract ICMFuzzHarness {
+    /// How many seeds a fingerprint covers.
+    uint256 public constant FINGERPRINT_SEEDS = 16;
+
     /// Builds the value of `seed` and checks that it packs and unpacks, reverting if it does
     /// not. It returns the value and the size of its packed form. It is its own call so that
     /// the memory it uses is freed when it returns, which is what lets `setUp` try many seeds.
@@ -21,6 +24,17 @@ contract ICMFuzzHarness {
         bytes memory packed = ICM.serializeICMMessage(built);
         this.callUnpackICMSerializeICMMessage(packed);
         return (abi.encode(built), packed.length);
+    }
+
+    /// Says what the factory builds, by a hash of the values of its first seeds. Unlike the
+    /// bytecode of the harness it does not change with `pack` and `unpack`, so a seed that
+    /// failed is still met after a fix, and only goes stale when the factory builds something
+    /// else from the seed.
+    function fingerprintICMSerializeICMMessage() external pure returns (bytes32 hash) {
+        for (uint256 seed; seed < FINGERPRINT_SEEDS; ++seed) {
+            (ICMMessage memory built,) = ICM.fuzzSerializeICMMessage(seed);
+            hash = keccak256(abi.encode(hash, built));
+        }
     }
 
     function callPackICMSerializeICMMessage(
@@ -54,6 +68,11 @@ abstract contract ICMFuzzBase is Test {
     /// The packed size of the value of each seed in `_seeds`. Only `setUp` uses it, while
     /// ordering the seeds, and it is not kept.
     uint256[] internal _sizes;
+
+    /// What the factory of this test builds, as `fingerprint` of the harness says. `setUp` sets it
+    /// first, and it is part of where the failures are kept, because a seed only means something
+    /// for the factory that it was found with.
+    bytes32 internal _fingerprint;
 
     error NoAcceptedSeed(string name);
 
@@ -96,6 +115,24 @@ abstract contract ICMFuzzBase is Test {
         }
         vm.createDir("cache/fuzz-seeds", true);
         vm.writeFile(_seedsPath(name), string.concat(list, "]"));
+        _pruneSeeds(name);
+    }
+
+    /// Removes the seed files of `name` that belong to an earlier harness, which nothing reads
+    /// again. Other test contracts keep theirs. Another run may remove the same file, so a
+    /// file that is already gone is fine.
+    function _pruneSeeds(
+        string memory name
+    ) internal {
+        string memory prefix = string.concat("cache/fuzz-seeds/", name, ".");
+        string memory key = vm.toString(_seedsKey());
+        VmSafe.DirEntry[] memory entries = vm.readDir("cache/fuzz-seeds");
+        for (uint256 i; i < entries.length; ++i) {
+            string memory path = entries[i].path;
+            if (vm.contains(path, prefix) && !vm.contains(path, key)) {
+                _removeFile(path);
+            }
+        }
     }
 
     /// Notes that the run of `seed` has started. A run that finishes takes the note back, so one
@@ -115,7 +152,13 @@ abstract contract ICMFuzzBase is Test {
         string memory name,
         uint256 seed
     ) internal {
-        string memory path = string.concat(_failuresDir(name), "/", vm.toString(seed));
+        _removeFile(string.concat(_failuresDir(name), "/", vm.toString(seed)));
+    }
+
+    /// Removes `path`, and does not mind that it is gone already, which a low level call allows.
+    function _removeFile(
+        string memory path
+    ) internal {
         // solhint-disable-next-line avoid-low-level-calls
         (bool removed,) = address(vm).call(abi.encodeCall(VmSafe.removeFile, (path)));
         if (!removed) {
@@ -138,23 +181,27 @@ abstract contract ICMFuzzBase is Test {
         }
     }
 
-    /// Where the seeds of the test contract `name` are kept. The name of the file has a hash of
-    /// the harness, which holds the factory, `pack` and `unpack`, and of the number of attempts,
-    /// so a change to any of them starts from scratch.
+    /// Where the failures of the test contract `name` are kept, as one empty file for each seed.
+    /// The directory has the fingerprint of the factory, so seeds of an earlier factory, which
+    /// would mean other values now, are not run again. They are for debugging on one machine, so
+    /// they are not part of the repository, and they are not removed.
+    function _failuresDir(
+        string memory name
+    ) internal view returns (string memory) {
+        return string.concat("cache/fuzz-failures/", name, ".", vm.toString(_fingerprint));
+    }
+
+    /// Where the seeds of the test contract `name` are kept, in a file named after `_seedsKey`.
     function _seedsPath(
         string memory name
     ) internal pure returns (string memory) {
-        bytes32 key =
-            keccak256(abi.encodePacked(type(ICMFuzzHarness).creationCode, FIXTURE_ATTEMPTS));
-        return string.concat("cache/fuzz-seeds/", name, ".", vm.toString(key), ".json");
+        return string.concat("cache/fuzz-seeds/", name, ".", vm.toString(_seedsKey()), ".json");
     }
 
-    /// Where the failures of the test contract `name` are kept, as one empty file for each seed.
-    /// They are for debugging on one machine, so they are not part of the repository.
-    function _failuresDir(
-        string memory name
-    ) internal pure returns (string memory) {
-        return string.concat("cache/fuzz-failures/", name);
+    /// A hash of the harness, which holds the factory, `pack` and `unpack`, and of the number of
+    /// attempts, so a change to any of them starts from scratch.
+    function _seedsKey() internal pure returns (bytes32) {
+        return keccak256(abi.encodePacked(type(ICMFuzzHarness).creationCode, FIXTURE_ATTEMPTS));
     }
 
     /// A revert with no data comes from a generated `assert` that rejects the value, which
@@ -187,6 +234,7 @@ contract ICMICMSerializeICMMessageFuzzTest is ICMFuzzBase {
     /// notes of the runs of the first. The seeds are kept under `cache/fuzz-failures`, which is
     /// not part of the repository, and one leaves once it passes.
     function setUp() public {
+        _fingerprint = _harness.fingerprintICMSerializeICMMessage();
         uint256[] memory failed = _failedSeeds(TEST_NAME);
         for (uint256 i; i < failed.length; ++i) {
             _roundTrip(failed[i]);
