@@ -1,7 +1,7 @@
 pragma solidity ^0.8.30;
 
 import {Test} from  "forge-std/Test.sol";
-import {Primitives, Sizes, packSizes, unpackSizes, Choice, RoundTrip} from "../RoundTrip.sol";
+import {Primitives, Sizes, packSizes, unpackSizes, SignedLengths, packSignedLengths, unpackSignedLengths, Choice, RoundTrip} from "../RoundTrip.sol";
 
 contract TestRoundTrip is Test {
 
@@ -152,6 +152,44 @@ contract TestRoundTrip is Test {
         assertEq(deserialized.Pair[0], original.Pair[0]);
         assertEq(deserialized.Pair[1], original.Pair[1]);
         assertEq(deserialized.ReverseHash, original.ReverseHash);
+    }
+
+    function testRoundTripSignedLengths(bytes memory b, address addr, uint8 numAddresses) public view {
+        vm.assume(b.length <= 127);
+        address[] memory addrs = new address[](numAddresses);
+        for (uint256 i = 0; i < numAddresses; i++) {
+            addrs[i] = addr;
+        }
+
+        bytes memory data = packSignedLengths(SignedLengths({Small: b, Addresses: addrs}));
+        bytes memory dataCalldata = RoundTrip.packSignedLengths(RoundTrip.SignedLengths({Small: b, Addresses: addrs}));
+        assertEq(dataCalldata, data);
+
+        // The memory unpack consumes its input buffer in place, so it runs after the comparison.
+        (, SignedLengths memory deserialized) = unpackSignedLengths(data);
+        assertEq(deserialized.Small, b);
+        assertEq(deserialized.Addresses.length, numAddresses);
+
+        (, RoundTrip.SignedLengths memory fromCalldata) = this.callUnpackSignedLengthsCalldata(dataCalldata);
+        assertEq(fromCalldata.Small, b);
+        assertEq(fromCalldata.Addresses.length, numAddresses);
+    }
+
+    function testUnpackSignedLengthNegativeReverts() public {
+        // 0x80 is -128 as an int8 prefix.
+        bytes memory data = abi.encodePacked(uint8(0x80), new bytes(200), int16(0));
+        vm.expectRevert(bytes("unpackSignedLengths: negative length"));
+        this.callUnpackSignedLengths(data);
+        vm.expectRevert(bytes("unpackSignedLengths: negative length"));
+        this.callUnpackSignedLengthsCalldata(data);
+    }
+
+    function callUnpackSignedLengths(bytes memory data) external pure returns (uint256, SignedLengths memory) {
+        return unpackSignedLengths(data);
+    }
+
+    function callUnpackSignedLengthsCalldata(bytes calldata data) external pure returns (uint256, RoundTrip.SignedLengths memory) {
+        return RoundTrip.unpackSignedLengths(data);
     }
 
     // External helpers so vm.expectRevert() can intercept the generated functions.

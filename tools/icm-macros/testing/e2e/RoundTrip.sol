@@ -33,6 +33,18 @@ struct Sizes {
     bytes ReverseHash;
 }
 
+// Signed length prefixes, read back as signed (so a negative length is rejected).
+// #[pack()]
+// #[unpack()]
+struct SignedLengths {
+    // #[pack(length=int8)]
+    // #[unpack(length=int8)]
+    bytes Small;
+    // #[pack(length=int16)]
+    // #[unpack(length=int16)]
+    address[] Addresses;
+}
+
 // Types named like the locals of a factory, which it has to steer clear of.
 // #[pack()]
 // #[unpack()]
@@ -100,6 +112,17 @@ library RoundTrip {
         // #[unpack(length=32, method="reverseBytes")]
         // #[fuzz(method="fuzzHash")]
         bytes ReverseHash;
+    }
+
+    // #[pack()]
+    // #[unpack(calldata)]
+    struct SignedLengths {
+        // #[pack(length=int8)]
+        // #[unpack(length=int8)]
+        bytes Small;
+        // #[pack(length=int16)]
+        // #[unpack(length=int16)]
+        address[] Addresses;
     }
 
     uint256 internal constant PAIR_LENGTH = 2;
