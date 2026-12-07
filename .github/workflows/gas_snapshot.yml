@@ -5,6 +5,12 @@ on:
     branches:
       - main
     paths:
+      # Everything that decides the gas: the contracts under test (the generated fuzz tests
+      # import them), the macros that generate the tests, and the build configuration.
+      - 'icm-contracts/**/*.sol'
+      - 'tools/icm-macros/**'
+      - 'foundry.toml'
+      - '.github/actions/**'
       # The fuzz tests the macros generate, which change when the code they exercise does.
       - 'icm-contracts/**/tests/generated/**'
       - 'gas-snapshots/**'
@@ -18,6 +24,11 @@ on:
     # skips the events of every other label.
     types: [opened, synchronize, reopened, labeled, unlabeled]
     paths:
+      # Keep in sync with the push filter above.
+      - 'icm-contracts/**/*.sol'
+      - 'tools/icm-macros/**'
+      - 'foundry.toml'
+      - '.github/actions/**'
       - 'icm-contracts/**/tests/generated/**'
       - 'gas-snapshots/**'
       - 'scripts/gas_snapshot.sh'
