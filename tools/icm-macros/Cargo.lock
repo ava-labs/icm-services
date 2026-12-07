@@ -3058,7 +3058,7 @@ checksum = "932dcfbd51320af5f27f1ba02d2e567dec332cac7d2c221ba45d8e767264c4dc"
 [[package]]
 name = "forge"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-chains",
  "alloy-dyn-abi",
@@ -3129,7 +3129,7 @@ dependencies = [
 [[package]]
 name = "forge-doc"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-primitives",
  "derive_more",
@@ -3154,7 +3154,7 @@ dependencies = [
 [[package]]
 name = "forge-fmt"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "foundry-common",
  "foundry-config",
@@ -3166,7 +3166,7 @@ dependencies = [
 [[package]]
 name = "forge-lint"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "eyre",
  "foundry-common",
@@ -3181,7 +3181,7 @@ dependencies = [
 [[package]]
 name = "forge-script"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-chains",
  "alloy-consensus",
@@ -3226,7 +3226,7 @@ dependencies = [
 [[package]]
 name = "forge-script-sequence"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-network",
  "alloy-primitives",
@@ -3243,7 +3243,7 @@ dependencies = [
 [[package]]
 name = "forge-sol-macro-gen"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-sol-macro-expander",
  "alloy-sol-macro-input",
@@ -3259,7 +3259,7 @@ dependencies = [
 [[package]]
 name = "forge-verify"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-dyn-abi",
  "alloy-json-abi",
@@ -3319,7 +3319,7 @@ dependencies = [
 [[package]]
 name = "foundry-cheatcodes"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-chains",
  "alloy-consensus",
@@ -3372,7 +3372,7 @@ dependencies = [
 [[package]]
 name = "foundry-cheatcodes-spec"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-sol-types",
  "foundry-macros",
@@ -3382,7 +3382,7 @@ dependencies = [
 [[package]]
 name = "foundry-cli"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-chains",
  "alloy-dyn-abi",
@@ -3428,7 +3428,7 @@ dependencies = [
 [[package]]
 name = "foundry-common"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-chains",
  "alloy-consensus",
@@ -3485,7 +3485,7 @@ dependencies = [
 [[package]]
 name = "foundry-common-fmt"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-consensus",
  "alloy-dyn-abi",
@@ -3601,7 +3601,7 @@ dependencies = [
 [[package]]
 name = "foundry-config"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-chains",
  "alloy-primitives",
@@ -3640,7 +3640,7 @@ dependencies = [
 [[package]]
 name = "foundry-debugger"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-primitives",
  "crossterm",
@@ -3659,7 +3659,7 @@ dependencies = [
 [[package]]
 name = "foundry-evm"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-dyn-abi",
  "alloy-evm",
@@ -3694,7 +3694,7 @@ dependencies = [
 [[package]]
 name = "foundry-evm-abi"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
@@ -3707,7 +3707,7 @@ dependencies = [
 [[package]]
 name = "foundry-evm-core"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-chains",
  "alloy-consensus",
@@ -3748,7 +3748,7 @@ dependencies = [
 [[package]]
 name = "foundry-evm-coverage"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-primitives",
  "eyre",
@@ -3765,7 +3765,7 @@ dependencies = [
 [[package]]
 name = "foundry-evm-fuzz"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-dyn-abi",
  "alloy-json-abi",
@@ -3791,7 +3791,7 @@ dependencies = [
 [[package]]
 name = "foundry-evm-networks"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-chains",
  "alloy-eips",
@@ -3806,7 +3806,7 @@ dependencies = [
 [[package]]
 name = "foundry-evm-traces"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-dyn-abi",
  "alloy-json-abi",
@@ -3863,7 +3863,7 @@ dependencies = [
 [[package]]
 name = "foundry-linking"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-primitives",
  "foundry-compilers",
@@ -3875,7 +3875,7 @@ dependencies = [
 [[package]]
 name = "foundry-macros"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "proc-macro-error2",
  "proc-macro2",
@@ -3886,7 +3886,7 @@ dependencies = [
 [[package]]
 name = "foundry-primitives"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-consensus",
  "alloy-evm",
@@ -3923,7 +3923,7 @@ dependencies = [
 [[package]]
 name = "foundry-wallets"
 version = "1.6.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-consensus",
  "alloy-dyn-abi",
@@ -6963,7 +6963,7 @@ dependencies = [
 [[package]]
 name = "reforge"
 version = "0.1.0"
-source = "git+https://github.com/ava-labs/reforge?rev=98f4e65d3ef6887d6409eb2ba90cdbc093d91f99#98f4e65d3ef6887d6409eb2ba90cdbc093d91f99"
+source = "git+https://github.com/ava-labs/reforge?rev=6b03863f041c568f56cf3cd93eee7d5ef093c1a3#6b03863f041c568f56cf3cd93eee7d5ef093c1a3"
 dependencies = [
  "alloy-primitives",
  "chrono",
