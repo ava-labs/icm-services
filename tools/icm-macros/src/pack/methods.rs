@@ -40,6 +40,9 @@ fn dynamic_length(var: &str, ty: ElementaryType) -> Option<String> {
 fn length_cast(len_expr: &str, length_type: LengthType) -> String {
     match length_type {
         LengthType::Uint(32) => len_expr.to_string(),
+        // Solidity forbids converting `uint256` straight to a narrower signed type, so go
+        // through `int256` first.
+        LengthType::Int(_) => format!("{}(int256({len_expr}))", length_type.name()),
         lt => format!("{}({len_expr})", lt.name()),
     }
 }

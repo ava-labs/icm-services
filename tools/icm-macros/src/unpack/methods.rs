@@ -9,7 +9,7 @@ use solar::sema::Gcx;
 use solar::sema::hir::{ContractId, Enum, ExprKind, ItemId, Struct, TypeKind};
 
 use crate::common::{
-    AssertDef, CaptureType, LengthSpec, custom_type_name, elementary_type_name,
+    AssertDef, CaptureType, LengthSpec, LengthType, custom_type_name, elementary_type_name,
     qualified_type_name_at,
 };
 use crate::unpack::hooks::UnpackArgs;
@@ -75,11 +75,13 @@ pub fn unpack_elementary(
                 LengthSpec::Type(length_type) => {
                     let prefix_size = length_type.byte_width();
                     if calldata {
-                        let read_len = read_length_calldata(prefix_size);
+                        let read_len = read_length_calldata(*length_type);
+                        let neg_guard =
+                            negative_length_guard(fn_name, "length", *length_type, "\n    ");
                         format!(
                             "\n{type_name} memory {output};\
                             \n{{\
-                            \n    uint256 length = {read_len};\
+                            \n    uint256 length = {read_len};{neg_guard}\
                             \n    {output} = {type_name}(data[{prefix_size}:length + {prefix_size}]);\
                             \n    data = data[{prefix_size} + length:];\
                             \n}}"
@@ -89,13 +91,15 @@ pub fn unpack_elementary(
                             ElementaryType::Bytes => "new bytes(data_length)".to_string(),
                             _ => "string(new bytes(data_length))".to_string(),
                         };
-                        let read_len = read_length_memory(prefix_size);
+                        let read_len = read_length_memory(*length_type);
+                        let neg_guard =
+                            negative_length_guard(fn_name, "data_length", *length_type, "\n    ");
                         let payload_offset = 32 + prefix_size;
                         format!(
                             "\n{type_name} memory {output};\
                             \n{{\
                             \n    uint256 data_length;\
-                            \n    assembly {{ data_length := {read_len} }}\
+                            \n    assembly {{ data_length := {read_len} }}{neg_guard}\
                             \n    {output} = {alloc};\
                             \n    assembly {{\
                             \n        mcopy(add({output}, 32), add(data, {payload_offset}), data_length)\
@@ -463,16 +467,21 @@ fn inline_unpack(
                 LengthSpec::Constant(expr) => (format!("uint256 length = {expr};"), String::new()),
                 LengthSpec::Type(length_type) => {
                     let prefix_size = length_type.byte_width();
+                    let neg_guard =
+                        negative_length_guard(node.fn_name, "length", *length_type, " ");
                     if calldata {
                         (
-                            format!("uint256 length = {};", read_length_calldata(prefix_size)),
+                            format!(
+                                "uint256 length = {};{neg_guard}",
+                                read_length_calldata(*length_type)
+                            ),
                             format!("data = data[{prefix_size}:];"),
                         )
                     } else {
                         (
                             format!(
-                                "uint256 length; assembly {{ length := {} }}",
-                                read_length_memory(prefix_size)
+                                "uint256 length; assembly {{ length := {} }}{neg_guard}",
+                                read_length_memory(*length_type)
                             ),
                             slice_memory(
                                 "data",
@@ -725,24 +734,51 @@ fn sanitize_local(name: &str) -> String {
     out
 }
 
-/// Generates a calldata expression that reads a length/count prefix of `size` bytes.
-fn read_length_calldata(size: usize) -> String {
-    if size == 32 {
-        "uint256(bytes32(data[0:32]))".to_string()
-    } else {
-        let bits = size * 8;
-        format!("uint256(uint{bits}(bytes{size}(data[0:{size}])))")
+/// Generates an expression reading a length/count prefix from the front of calldata `data`,
+/// widened to `uint256`.
+fn read_length_calldata(length_type: LengthType) -> String {
+    let size = length_type.byte_width();
+    match length_type {
+        LengthType::Uint(32) => "uint256(bytes32(data[0:32]))".to_string(),
+        LengthType::Uint(_) => {
+            let bits = size * 8;
+            format!("uint256(uint{bits}(bytes{size}(data[0:{size}])))")
+        }
+        // Read as signed and sign-extend; a negative value wraps to a huge `uint256` that
+        // `negative_length_guard` rejects.
+        LengthType::Int(_) => {
+            let bits = size * 8;
+            format!("uint256(int256(int{bits}(uint{bits}(bytes{size}(data[0:{size}])))))")
+        }
     }
 }
 
-/// Generates an assembly expression that reads a length/count prefix of `size` bytes
-/// from the front of a memory `bytes` buffer (after the EVM length word).
-fn read_length_memory(size: usize) -> String {
+/// Generates an assembly expression that reads a length/count prefix from the front of a
+/// memory `bytes` buffer (after the EVM length word). Signed prefixes are sign-extended.
+fn read_length_memory(length_type: LengthType) -> String {
+    let size = length_type.byte_width();
     if size == 32 {
         "mload(add(data, 32))".to_string()
     } else {
         let shift = (32 - size) * 8;
-        format!("shr({shift}, mload(add(data, 32)))")
+        let op = match length_type {
+            LengthType::Uint(_) => "shr",
+            LengthType::Int(_) => "sar",
+        };
+        format!("{op}({shift}, mload(add(data, 32)))")
+    }
+}
+
+/// For a signed length prefix, a statement reverting when the decoded `length` is negative
+/// (sign-extended, so at least 2^255 as a `uint256`). Empty for unsigned prefixes.
+/// `sep` is placed before the statement, so that nothing at all (not even whitespace) is
+/// emitted for unsigned prefixes.
+fn negative_length_guard(fn_name: &str, var: &str, length_type: LengthType, sep: &str) -> String {
+    match length_type {
+        LengthType::Uint(_) => String::new(),
+        LengthType::Int(_) => {
+            format!("{sep}require({var} < 2 ** 255, \"{fn_name}: negative length\");")
+        }
     }
 }
 
