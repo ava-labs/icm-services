@@ -1,0 +1,3 @@
+ICMICMSerializeICMMessageFuzzTest:testFuzzRoundTrip(uint256) (runs: 256, μ: 40579, ~: 40506)
+TeleporterMessageV2TeleporterV2ParsingTeleporterICMMessageFuzzTest:testFuzzRoundTrip(uint256) (runs: 256, μ: 96105, ~: 93884)
+TeleporterMessageV2TeleporterV2ParsingTeleporterMessageV2FuzzTest:testFuzzRoundTrip(uint256) (runs: 256, μ: 82143, ~: 79930)

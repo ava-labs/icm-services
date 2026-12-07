@@ -1,0 +1,2 @@
+ValidatorSetsValidatorSetsValidatorFuzzTest:testFuzzRoundTrip(uint256) (runs: 256, μ: 23119, ~: 23119)
+ValidatorSetsValidatorSetsValidatorSetMerkleCommitmentFuzzTest:testFuzzRoundTrip(uint256) (runs: 256, μ: 23836, ~: 23836)
