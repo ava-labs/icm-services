@@ -35,8 +35,11 @@ on:
       - 'scripts/compare_gas_snapshots.sh'
       - '.github/workflows/gas_snapshot.yml'
 
+# Label events for any label other than allow-gas-regression are skipped by the job-level if,
+# but the concurrency group is evaluated first. Give those events their own group (unique per
+# run) so they cannot cancel a running gas check and leave a skipped replacement behind.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'allow-gas-regression' && github.run_id || '' }}
   cancel-in-progress: true
 
 # Jobs get no token permissions by default; each job declares the ones it needs.
