@@ -66,22 +66,22 @@ mkdir -p "$SNAPSHOT_DIR"
 cd "$REPO_PATH"
 
 # The profiles that have generated tests. The default profile has none.
-failed=
+# A check writes the snapshots to a temporary directory and diffs it with the committed one.
+# `reforge snapshot --check` is not used, because it ignores an entry for a test that no longer
+# exists, and the diff also catches a stale snapshot file.
+OUT_DIR="$SNAPSHOT_DIR"
+if [ "$CHECK" = true ]; then
+    OUT_DIR=$(mktemp -d)
+    trap 'rm -rf "$OUT_DIR"' EXIT
+fi
+
 for profile in common ethereum; do
-    snap="$SNAPSHOT_DIR/$profile.snap"
     echo "Profiling gas: $profile"
-    if [ "$CHECK" = true ]; then
-        if ! FOUNDRY_PROFILE="$profile" reforge snapshot --match-path "$GENERATED_TESTS" \
-            --fuzz-seed "$FUZZ_SEED" --check "$snap"; then
-            failed=true
-        fi
-    else
-        FOUNDRY_PROFILE="$profile" reforge snapshot --match-path "$GENERATED_TESTS" \
-            --fuzz-seed "$FUZZ_SEED" --snap "$snap"
-    fi
+    FOUNDRY_PROFILE="$profile" reforge snapshot --match-path "$GENERATED_TESTS" \
+        --fuzz-seed "$FUZZ_SEED" --snap "$OUT_DIR/$profile.snap"
 done
 
-if [ "$failed" = true ]; then
-    echo "Gas changed. If that is intended, run ./scripts/gas_snapshot.sh and commit gas-snapshots/." >&2
+if [ "$CHECK" = true ] && ! diff -ru "$SNAPSHOT_DIR" "$OUT_DIR"; then
+    echo "The gas snapshots are out of date. If that is intended, run ./scripts/gas_snapshot.sh and commit gas-snapshots/." >&2
     exit 1
 fi
