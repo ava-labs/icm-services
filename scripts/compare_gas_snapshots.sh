@@ -7,6 +7,11 @@
 # snapshot to compare with, passes. The snapshots are exact, since the fuzz seed is pinned, so
 # there is no tolerance.
 #
+# Tests are matched by their Suite:test key, which comes from module and type names, so a
+# rename shows up as one test removed and one added. A snapshot that both removes and adds tests
+# also exits 1, since the renamed test could have gone up unseen. Removed tests are always
+# listed. Adding the allow-gas-regression label to the PR accepts it.
+#
 #   ./scripts/compare_gas_snapshots.sh <base-dir> [<head-dir>]
 #
 # <head-dir> defaults to gas-snapshots/ in the repo.
@@ -46,8 +51,10 @@ for head_snap in "$HEAD_DIR"/*.snap; do
         FNR == NR { before[key($0)] = mean($0); next }
         {
             k = key($0); now = mean($0)
+            seen[k] = 1
             if (!(k in before)) {
                 printf "  new        %s: %d\n", k, now
+                added++
             } else if (now > before[k]) {
                 printf "  REGRESSED  %s: %d -> %d (+%d)\n", k, before[k], now, now - before[k]
                 bad = 1
@@ -57,7 +64,22 @@ for head_snap in "$HEAD_DIR"/*.snap; do
                 printf "  unchanged  %s: %d\n", k, now
             }
         }
-        END { exit bad }
+        END {
+            # A test that disappeared has no gas to compare. Alone that is a deletion, but a
+            # removal together with an addition looks like a rename, which would dodge the
+            # comparison above: the new key is "new" and the old key is never looked at.
+            for (k in before) {
+                if (!(k in seen)) {
+                    printf "  removed    %s: %d\n", k, before[k]
+                    gone++
+                }
+            }
+            if (gone > 0 && added > 0) {
+                printf "  %d test(s) removed and %d added: a rename escapes the gas comparison\n", gone, added
+                bad = 1
+            }
+            exit bad
+        }
     ' "$base_snap" "$head_snap"; then
         failed=true
     fi
