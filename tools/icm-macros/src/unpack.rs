@@ -284,13 +284,12 @@ mod tests {
         let mismatched = "testing/unpack/mismatched";
         let _ = std::fs::remove_dir_all(mismatched);
         std::fs::create_dir_all(mismatched).expect("Failed to create mismatched dir");
-        reforge::testing::test_macros(
-            "testing/unpack/source",
-            "testing/unpack/expected",
-            mismatched,
-            &[derive_unpack],
-        )
-        .expect("Test suite failed");
+        reforge::testing::MacroTest::new()
+            .source("testing/unpack/source")
+            .expected("testing/unpack/expected")
+            .mismatches(mismatched)
+            .run(&[derive_unpack])
+            .expect("Test suite failed");
     }
 
     #[test]

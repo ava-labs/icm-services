@@ -389,13 +389,12 @@ mod tests {
         let mismatched = "testing/orchestrator/mismatched/pack";
         let _ = std::fs::remove_dir_all(mismatched);
         std::fs::create_dir_all(mismatched).expect("Failed to create mismatched dir");
-        reforge::testing::test_macros(
-            "testing/pack/source",
-            "testing/pack/expected",
-            mismatched,
-            &[derive_all],
-        )
-        .expect("derive_all differs from derive_pack on the pack fixtures");
+        reforge::testing::MacroTest::new()
+            .source("testing/pack/source")
+            .expected("testing/pack/expected")
+            .mismatches(mismatched)
+            .run(&[derive_all])
+            .expect("derive_all differs from derive_pack on the pack fixtures");
     }
 
     #[test]
@@ -403,13 +402,12 @@ mod tests {
         let mismatched = "testing/orchestrator/mismatched/unpack";
         let _ = std::fs::remove_dir_all(mismatched);
         std::fs::create_dir_all(mismatched).expect("Failed to create mismatched dir");
-        reforge::testing::test_macros(
-            "testing/unpack/source",
-            "testing/unpack/expected",
-            mismatched,
-            &[derive_all],
-        )
-        .expect("derive_all differs from derive_unpack on the unpack fixtures");
+        reforge::testing::MacroTest::new()
+            .source("testing/unpack/source")
+            .expected("testing/unpack/expected")
+            .mismatches(mismatched)
+            .run(&[derive_all])
+            .expect("derive_all differs from derive_unpack on the unpack fixtures");
     }
 
     /// Items carrying both `#[pack]` and `#[unpack]` get both functions generated in one pass.
@@ -418,13 +416,12 @@ mod tests {
         let mismatched = "testing/orchestrator/mismatched/both";
         let _ = std::fs::remove_dir_all(mismatched);
         std::fs::create_dir_all(mismatched).expect("Failed to create mismatched dir");
-        reforge::testing::test_macros(
-            "testing/orchestrator/source",
-            "testing/orchestrator/expected",
-            mismatched,
-            &[derive_all],
-        )
-        .expect("derive_all output does not match testing/orchestrator/expected");
+        reforge::testing::MacroTest::new()
+            .source("testing/orchestrator/source")
+            .expected("testing/orchestrator/expected")
+            .mismatches(mismatched)
+            .run(&[derive_all])
+            .expect("derive_all output does not match testing/orchestrator/expected");
     }
 
     /// The state records the resolved name, placement and per-field handling of each function.
@@ -434,13 +431,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(mismatched);
         std::fs::create_dir_all(mismatched).expect("Failed to create mismatched dir");
         CAPTURED.lock().unwrap().clear();
-        reforge::testing::test_macros(
-            "testing/orchestrator/source",
-            "testing/orchestrator/expected",
-            mismatched,
-            &[derive_and_capture],
-        )
-        .expect("derive_and_capture output does not match testing/orchestrator/expected");
+        reforge::testing::MacroTest::new()
+            .source("testing/orchestrator/source")
+            .expected("testing/orchestrator/expected")
+            .mismatches(mismatched)
+            .run(&[derive_and_capture])
+            .expect("derive_and_capture output does not match testing/orchestrator/expected");
 
         let captured = CAPTURED.lock().unwrap().clone();
         assert_eq!(
