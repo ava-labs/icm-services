@@ -1,0 +1,103 @@
+name: Gas Snapshot
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      # The fuzz tests the macros generate, which change when the code they exercise does.
+      - 'icm-contracts/**/tests/generated/**'
+      - 'gas-snapshots/**'
+      - 'scripts/gas_snapshot.sh'
+      - 'scripts/compare_gas_snapshots.sh'
+      - '.github/workflows/gas_snapshot.yml'
+  pull_request:
+    branches:
+      - "**"
+    # Adding or removing the allow-gas-regression label has to run the check again. The job
+    # skips the events of every other label.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths:
+      - 'icm-contracts/**/tests/generated/**'
+      - 'gas-snapshots/**'
+      - 'scripts/gas_snapshot.sh'
+      - 'scripts/compare_gas_snapshots.sh'
+      - '.github/workflows/gas_snapshot.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# Jobs get no token permissions by default; each job declares the ones it needs.
+permissions: {}
+
+jobs:
+  gas-snapshot:
+    name: Gas Snapshot
+    if: >-
+      (github.event.action != 'labeled' && github.event.action != 'unlabeled')
+      || github.event.label.name == 'allow-gas-regression'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository and submodules
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Setup Foundry
+        uses: ./.github/actions/setup-foundry
+
+      - name: Setup reforge
+        uses: ./.github/actions/setup-reforge
+
+      # Only to save time. The fuzz seed is pinned and the fuzz dictionary is off, so the gas is
+      # the same with or without it. File names carry a hash of the harness, so stale entries
+      # are never used.
+      - name: Cache fuzz test seeds
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz-cache/seeds
+          key: ${{ runner.os }}-fuzz-seeds-gas-${{ hashFiles('icm-contracts/**/*.sol', 'tools/icm-macros/templates/**', 'tools/icm-macros/src/**', 'tools/icm-macros/Cargo.toml', 'tools/icm-macros/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-fuzz-seeds-gas-
+
+      - name: Fail if the gas snapshots are out of date
+        run: |
+          export PATH=$PATH:$HOME/.foundry/bin:$HOME/.local/bin
+          ./scripts/gas_snapshot.sh --check
+
+      # The snapshots on the base branch are the gas before this change.
+      - name: Fetch the base branch snapshots
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/base"
+          git fetch --depth=1 origin "$BASE_REF"
+          if git cat-file -e FETCH_HEAD:gas-snapshots; then
+            git archive FETCH_HEAD gas-snapshots | tar -x -C "$RUNNER_TEMP/base"
+          else
+            echo "::notice::$BASE_REF has no gas snapshots yet, so there is nothing to compare with."
+          fi
+
+      # A regression that is meant to happen is allowed by adding the `allow-gas-regression`
+      # label to the PR. The comparison still runs, so the log and a warning show what went up.
+      # Only someone with write access can add a label.
+      - name: Fail if the gas went up
+        if: github.event_name == 'pull_request'
+        env:
+          ALLOW_REGRESSION: ${{ contains(github.event.pull_request.labels.*.name, 'allow-gas-regression') }}
+        run: |
+          [ -d "$RUNNER_TEMP/base/gas-snapshots" ] || exit 0
+          if ./scripts/compare_gas_snapshots.sh "$RUNNER_TEMP/base/gas-snapshots"; then
+            exit 0
+          fi
+          if [ "$ALLOW_REGRESSION" = true ]; then
+            echo "::warning::Gas went up, which the allow-gas-regression label allows."
+          else
+            echo "::error::Gas went up. If that is intended, add the allow-gas-regression label to the PR."
+            exit 1
+          fi
