@@ -100,10 +100,14 @@ jobs:
       # A regression that is meant to happen is allowed by adding the `allow-gas-regression`
       # label to the PR. The comparison still runs, so the log and a warning show what went up.
       # Only someone with write access can add a label.
+      # The label is honoured only on the labeled event that adds it, which runs on the head
+      # commit the maintainer looked at. The label stays on the PR, so reading the current labels
+      # would also excuse every later push. A new push (synchronize) therefore fails again until
+      # the label is removed and added back.
       - name: Fail if the gas went up
         if: github.event_name == 'pull_request'
         env:
-          ALLOW_REGRESSION: ${{ contains(github.event.pull_request.labels.*.name, 'allow-gas-regression') }}
+          ALLOW_REGRESSION: ${{ github.event.action == 'labeled' && github.event.label.name == 'allow-gas-regression' }}
         run: |
           [ -d "$RUNNER_TEMP/base/gas-snapshots" ] || exit 0
           if ./scripts/compare_gas_snapshots.sh "$RUNNER_TEMP/base/gas-snapshots"; then
