@@ -259,10 +259,10 @@ func (c *destinationClient) GetPChainHeightForDestination(
 		)
 
 		// Calculate expiration time based on epoch.StartTime + epochDuration
-		// epoch.StartTime is in nanoseconds (Unix timestamp)
+		// epoch.StartTime is in seconds (Unix timestamp)
 		// Update cache
 		c.epochValue = epoch
-		c.epochExpiration = time.Unix(0, epoch.StartTime).Add(c.epochDuration)
+		c.epochExpiration = time.Unix(epoch.StartTime, 0).Add(c.epochDuration)
 
 		c.logger.Debug("Calculated epoch expiration",
 			zap.Stringer("destinationBlockchainID", c.destinationBlockchainID),

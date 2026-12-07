@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -53,7 +54,24 @@ const (
 	// aggregator whose health check waits for connections to a quorum of the validators of both the
 	// primary network and a tracked L1.
 	startupTimeout = 60 * time.Second
+
+	// The names of the applications, which are also the names of their executables in ./build.
+	relayerAppName             = "icm-relayer"
+	signatureAggregatorAppName = "signature-aggregator"
 )
+
+// runningExecutable is an application started by [runExecutable].
+type runningExecutable struct {
+	appName string
+	// stop kills the process and returns once it has exited, which is when its API port is free
+	// for the next instance. It can be called more than once.
+	stop context.CancelFunc
+	// ready is closed when the process reports that it is healthy. It is never closed if the
+	// process exits first.
+	ready chan struct{}
+	// exited is closed when the process has exited.
+	exited chan struct{}
+}
 
 func BuildAllExecutables(ctx context.Context, log logging.Logger) {
 	cmd := exec.Command("./scripts/build.sh")
@@ -62,107 +80,85 @@ func BuildAllExecutables(ctx context.Context, log logging.Logger) {
 	Expect(err).Should(BeNil())
 }
 
+// RunRelayerExecutable runs the relayer without waiting for it to start up. The returned channel
+// is closed when the relayer reports that it is healthy, and the returned function stops the
+// relayer and returns once it has exited.
 func RunRelayerExecutable(
 	ctx context.Context,
 	log logging.Logger,
 	relayerConfigPath string,
 	relayerConfig relayercfg.Config,
 ) (context.CancelFunc, chan struct{}) {
-	relayerCtx, relayerCancel := context.WithCancel(ctx)
-	relayerCmd := exec.CommandContext(relayerCtx, "./build/icm-relayer", "--config-file", relayerConfigPath)
-
-	healthCheckURL := fmt.Sprintf("http://localhost:%d/health", relayerConfig.APIPort)
-
-	readyChan := runExecutable(
-		relayerCmd,
-		relayerCtx,
-		log,
-		"icm-relayer",
-		healthCheckURL,
-	)
-	return func() {
-		relayerCancel()
-		<-relayerCtx.Done()
-	}, readyChan
+	relayer := runExecutable(ctx, log, relayerAppName, relayerConfigPath, relayerConfig.APIPort)
+	return relayer.stop, relayer.ready
 }
 
+// RunSignatureAggregatorExecutable runs the signature aggregator without waiting for it to start
+// up. The returned channel is closed when the signature aggregator reports that it is healthy, and
+// the returned function stops the signature aggregator and returns once it has exited.
 func RunSignatureAggregatorExecutable(
 	ctx context.Context,
 	log logging.Logger,
 	configPath string,
 	config signatureaggregatorcfg.Config,
 ) (context.CancelFunc, chan struct{}) {
-	aggregatorCtx, aggregatorCancel := context.WithCancel(ctx)
-	signatureAggregatorCmd := exec.CommandContext(
-		aggregatorCtx,
-		"./build/signature-aggregator",
-		"--config-file",
-		configPath,
-	)
-
-	healthCheckURL := fmt.Sprintf("http://localhost:%d/health", config.APIPort)
-	readyChan := runExecutable(
-		signatureAggregatorCmd,
-		aggregatorCtx,
-		log,
-		"signature-aggregator",
-		healthCheckURL,
-	)
-
-	return func() {
-		aggregatorCancel()
-		<-aggregatorCtx.Done()
-	}, readyChan
+	signatureAggregator := runExecutable(ctx, log, signatureAggregatorAppName, configPath, config.APIPort)
+	return signatureAggregator.stop, signatureAggregator.ready
 }
 
 // StartRelayer runs the relayer and waits for it to report that it is healthy, failing the test
-// if it does not within [startupTimeout]. The returned function stops the relayer.
+// if it does not within [startupTimeout]. The returned function stops the relayer and returns once
+// it has exited.
 func StartRelayer(
 	ctx context.Context,
 	log logging.Logger,
 	relayerConfigPath string,
 	relayerConfig relayercfg.Config,
 ) context.CancelFunc {
-	cleanup, readyChan := RunRelayerExecutable(ctx, log, relayerConfigPath, relayerConfig)
-	return waitForStartup(ctx, log, "icm-relayer", cleanup, readyChan)
+	relayer := runExecutable(ctx, log, relayerAppName, relayerConfigPath, relayerConfig.APIPort)
+	return waitForStartup(ctx, log, relayer)
 }
 
 // StartSignatureAggregator runs the signature aggregator and waits for it to report that it is
 // healthy, failing the test if it does not within [startupTimeout]. The returned function stops
-// the signature aggregator.
+// the signature aggregator and returns once it has exited.
 func StartSignatureAggregator(
 	ctx context.Context,
 	log logging.Logger,
 	configPath string,
 	config signatureaggregatorcfg.Config,
 ) context.CancelFunc {
-	cleanup, readyChan := RunSignatureAggregatorExecutable(ctx, log, configPath, config)
-	return waitForStartup(ctx, log, "signature-aggregator", cleanup, readyChan)
+	signatureAggregator := runExecutable(ctx, log, signatureAggregatorAppName, configPath, config.APIPort)
+	return waitForStartup(ctx, log, signatureAggregator)
 }
 
-// waitForStartup waits up to [startupTimeout] for [readyChan] to be closed, and returns [cleanup]
-// for the caller to stop the application with. If the application does not start in time, the
-// test fails before the caller has [cleanup], so it is run here.
+// waitForStartup waits up to [startupTimeout] for [app] to report that it is healthy, and returns
+// the function for the caller to stop it with. If the application does not start, the test fails
+// before the caller has that function, so the application is stopped here.
 func waitForStartup(
 	ctx context.Context,
 	log logging.Logger,
-	appName string,
-	cleanup context.CancelFunc,
-	readyChan <-chan struct{},
+	app *runningExecutable,
 ) context.CancelFunc {
 	started := false
 	defer func() {
 		if !started {
-			cleanup()
+			app.stop()
 		}
 	}()
 
-	log.Info("Waiting for the application to start up", zap.String("appName", appName))
+	log.Info("Waiting for the application to start up", zap.String("appName", app.appName))
 	startupCtx, startupCancel := context.WithTimeout(ctx, startupTimeout)
 	defer startupCancel()
-	WaitForChannelClose(startupCtx, readyChan)
+	select {
+	case <-app.ready:
+	case <-app.exited:
+		Expect(false).To(BeTrue(), "%s exited before it reported that it is healthy", app.appName)
+	case <-startupCtx.Done():
+		Expect(false).To(BeTrue(), "%s did not report that it is healthy in time", app.appName)
+	}
 	started = true
-	return cleanup
+	return app.stop
 }
 
 // PostJSON sends [body] to [url] as a JSON POST request and returns the response.
@@ -840,15 +836,33 @@ func DeployBatchCrossChainMessenger(
 	return address, exampleMessenger
 }
 
+// runExecutable starts ./build/[appName] with the config file at [configPath], and polls the
+// health check that the application serves on [apiPort] until it passes.
+//
+// The health check cannot tell which process answers it, so three things tie a passing check to
+// the process started here: nothing may be listening on [apiPort] beforehand, the process must
+// still be running when the check passes, and the returned stop function does not return until the
+// process has exited and so released the port.
 func runExecutable(
-	cmd *exec.Cmd,
 	ctx context.Context,
 	log logging.Logger,
 	appName string,
-	healthCheckUrl string,
-) chan struct{} {
+	configPath string,
+	apiPort uint16,
+) *runningExecutable {
 	log = log.With(zap.String("appName", appName))
 	cmdOutput := make(chan string)
+
+	// An instance stopped by this test run has released the port by now, so a listener found here
+	// is one that was not stopped, or that an earlier run left behind.
+	apiAddr := fmt.Sprintf("localhost:%d", apiPort)
+	if conn, err := net.DialTimeout("tcp", apiAddr, time.Second); err == nil {
+		conn.Close()
+		Expect(false).To(BeTrue(), "cannot start %s: another process is already listening on %s", appName, apiAddr)
+	}
+
+	cmdCtx, cancel := context.WithCancel(ctx)
+	cmd := exec.CommandContext(cmdCtx, "./build/"+appName, "--config-file", configPath)
 
 	// Set up a pipe to capture the command's output
 	cmdStdOutReader, err := cmd.StdoutPipe()
@@ -861,7 +875,15 @@ func runExecutable(
 	err = cmd.Start()
 	Expect(err).Should(BeNil())
 
-	readyChan := make(chan struct{})
+	app := &runningExecutable{
+		appName: appName,
+		ready:   make(chan struct{}),
+		exited:  make(chan struct{}),
+	}
+	app.stop = func() {
+		cancel()
+		<-app.exited
+	}
 
 	// Start goroutines to read and output the command's stdout and stderr
 	go func() {
@@ -882,36 +904,42 @@ func runExecutable(
 		err := cmd.Wait()
 		// Context cancellation is the only expected way for the process to exit, otherwise log an error
 		// Don't panic to allow for easier cleanup
-		if !errors.Is(ctx.Err(), context.Canceled) {
+		if !errors.Is(cmdCtx.Err(), context.Canceled) {
 			log.Error("Executable exited abnormally", zap.Error(err))
 		}
+		close(app.exited)
 	}()
 	go func() { // wait for health check to report healthy
+		healthCheckURL := fmt.Sprintf("http://%s/health", apiAddr)
 		for {
-			resp, err := http.Get(healthCheckUrl)
+			resp, err := http.Get(healthCheckURL)
+			healthy := false
 			if err == nil {
 				resp.Body.Close()
-				if resp.StatusCode == 200 {
-					log.Info("Health check passed")
-					close(readyChan)
-					break
-				}
+				healthy = resp.StatusCode == http.StatusOK
+			}
+
+			select {
+			case <-app.exited:
+				// Whatever the health check returned, it did not come from this process.
+				return
+			default:
+			}
+			if healthy {
+				log.Info("Health check passed")
+				close(app.ready)
+				return
 			}
 			log.Info("Health check failed", zap.Error(err))
-			time.Sleep(time.Second * 1)
+
+			select {
+			case <-app.exited:
+				return
+			case <-time.After(time.Second):
+			}
 		}
 	}()
-	return readyChan
-}
-
-// Helper function that waits for a signaling channel to be closed
-// or throws an error if the channel is not closed in time
-func WaitForChannelClose(ctx context.Context, ch <-chan struct{}) {
-	select {
-	case <-ch:
-	case <-ctx.Done():
-		Expect(false).To(BeTrue(), "Channel did not close in time")
-	}
+	return app
 }
 
 // GetRepoRoot finds the repository root by looking for the go.mod file
