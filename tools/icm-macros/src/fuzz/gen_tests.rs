@@ -502,7 +502,6 @@ struct FileContext<'a> {
     attempts: usize,
     assert_message: &'a str,
     imports: Vec<ImportContext>,
-    libraries: Vec<String>,
     cases: Vec<CaseContext>,
 }
 
@@ -542,19 +541,10 @@ fn render(dir: &Path, name: &str, cases: &[TestCase]) -> eyre::Result<String> {
         }
     }
 
-    // The libraries the harness calls. A public function of a library runs by `DELEGATECALL`, so
-    // its code is not in the harness's bytecode and the template hashes the library's own.
-    let libraries: BTreeSet<&str> = cases
-        .iter()
-        .flat_map(|case| [&case.factory, &case.pack, &case.unpack])
-        .filter_map(|callable| callable.library.as_deref())
-        .collect();
-
     let context = FileContext {
         name,
         attempts: FIXTURE_ATTEMPTS,
         assert_message: ASSERT_MESSAGE,
-        libraries: libraries.into_iter().map(str::to_string).collect(),
         imports: imports
             .into_iter()
             .map(|(source, symbols)| ImportContext {
