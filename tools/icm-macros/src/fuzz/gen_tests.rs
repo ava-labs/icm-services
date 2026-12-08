@@ -585,13 +585,16 @@ fn sync(data: &mut PreprocessingData<'_>, file: &GeneratedFile) -> eyre::Result<
 
     // The unit tests run on fixtures and compare the expanded text with `expected`. A file written
     // into a fixture would be loaded by the next run, so they leave the disk alone.
+    // A compile-set path is relative to the project root, which is not necessarily the current
+    // directory. `join` leaves an absolute path as it is.
+    let disk_path = data.root_dir.join(&file.path);
     if !cfg!(test)
-        && std::fs::read_to_string(&file.path).ok().as_deref() != Some(file.text.as_str())
+        && std::fs::read_to_string(&disk_path).ok().as_deref() != Some(file.text.as_str())
     {
-        if let Some(parent) = file.path.parent() {
+        if let Some(parent) = disk_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&file.path, &file.text)?;
+        std::fs::write(&disk_path, &file.text)?;
         eprintln!("note: updated generated tests in {}", file.path.display());
     }
     Ok(())
