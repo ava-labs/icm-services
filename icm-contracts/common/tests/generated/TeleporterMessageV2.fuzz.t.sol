@@ -320,15 +320,26 @@ contract TeleporterMessageV2TeleporterV2ParsingTeleporterMessageV2FuzzTest is
         _markFailed(TEST_NAME, seed);
         (bytes memory fixture,) = _harness.fixtureTeleporterV2ParsingTeleporterMessageV2(seed);
         TeleporterMessageV2 memory built = abi.decode(fixture, (TeleporterMessageV2));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
         vm.resumeGasMetering();
 
         bytes memory packed = _harness.callPackTeleporterV2ParsingTeleporterMessageV2(built);
         (uint256 read, TeleporterMessageV2 memory unpacked) =
             _harness.callUnpackTeleporterV2ParsingTeleporterMessageV2(packed);
 
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackTeleporterV2ParsingTeleporterMessageV2(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackTeleporterV2ParsingTeleporterMessageV2(unpacked),
+            packed,
+            string.concat(at, "packing the unpacked value gave other bytes")
+        );
+        assertEq(
+            keccak256(abi.encode(unpacked)),
+            keccak256(abi.encode(built)),
+            string.concat(at, "the unpacked value is not the built one")
+        );
 
         // An assertion that records a failure instead of reverting would get here too.
         if (!failed()) {
@@ -406,15 +417,26 @@ contract TeleporterMessageV2TeleporterV2ParsingTeleporterICMMessageFuzzTest is
         _markFailed(TEST_NAME, seed);
         (bytes memory fixture,) = _harness.fixtureTeleporterV2ParsingTeleporterICMMessage(seed);
         TeleporterICMMessage memory built = abi.decode(fixture, (TeleporterICMMessage));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
         vm.resumeGasMetering();
 
         bytes memory packed = _harness.callPackTeleporterV2ParsingTeleporterICMMessage(built);
         (uint256 read, TeleporterICMMessage memory unpacked) =
             _harness.callUnpackTeleporterV2ParsingTeleporterICMMessage(packed);
 
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackTeleporterV2ParsingTeleporterICMMessage(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackTeleporterV2ParsingTeleporterICMMessage(unpacked),
+            packed,
+            string.concat(at, "packing the unpacked value gave other bytes")
+        );
+        assertEq(
+            keccak256(abi.encode(unpacked)),
+            keccak256(abi.encode(built)),
+            string.concat(at, "the unpacked value is not the built one")
+        );
 
         // An assertion that records a failure instead of reverting would get here too.
         if (!failed()) {
