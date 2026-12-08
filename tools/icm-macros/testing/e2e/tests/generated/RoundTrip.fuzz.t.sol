@@ -286,48 +286,6 @@ abstract contract RoundTripFuzzBase is Test {
         _sizes[at] = size;
     }
 
-    /// Fills `_seeds` from the file an earlier run kept, and says whether there was one.
-    function _loadSeeds(
-        string memory name
-    ) internal returns (bool) {
-        string memory path = _seedsPath(name);
-        if (!vm.exists(path)) {
-            return false;
-        }
-        _seeds = vm.parseJsonUintArray(vm.readFile(path), "$");
-        return true;
-    }
-
-    /// Keeps `_seeds` for the next run.
-    function _storeSeeds(
-        string memory name
-    ) internal {
-        string memory list = "[";
-        for (uint256 i; i < _seeds.length; ++i) {
-            list = string.concat(list, i == 0 ? "" : ",", vm.toString(_seeds[i]));
-        }
-        vm.createDir("fuzz-cache/seeds", true);
-        vm.writeFile(_seedsPath(name), string.concat(list, "]"));
-        _pruneSeeds(name);
-    }
-
-    /// Removes the seed files of `name` that belong to an earlier harness, which nothing reads
-    /// again. Other test contracts keep theirs. Another run may remove the same file, so a
-    /// file that is already gone is fine.
-    function _pruneSeeds(
-        string memory name
-    ) internal {
-        string memory prefix = string.concat("fuzz-cache/seeds/", name, ".");
-        string memory key = vm.toString(_seedsKey());
-        VmSafe.DirEntry[] memory entries = vm.readDir("fuzz-cache/seeds");
-        for (uint256 i; i < entries.length; ++i) {
-            string memory path = entries[i].path;
-            if (vm.contains(path, prefix) && !vm.contains(path, key)) {
-                _removeFile(path);
-            }
-        }
-    }
-
     /// Notes that the run of `seed` has started. A run that finishes takes the note back, so one
     /// that is left is a run that failed.
     function _markFailed(
@@ -401,27 +359,6 @@ abstract contract RoundTripFuzzBase is Test {
         return string.concat("fuzz-cache/failures/", name, ".", vm.toString(_fingerprint));
     }
 
-    /// Where the seeds of the test contract `name` are kept, in a file named after `_seedsKey`.
-    function _seedsPath(
-        string memory name
-    ) internal view returns (string memory) {
-        return string.concat("fuzz-cache/seeds/", name, ".", vm.toString(_seedsKey()), ".json");
-    }
-
-    /// A hash of the harness, which holds the factory, `pack` and `unpack`, of the libraries they
-    /// are in, and of the number of attempts, so a change to any of them starts from scratch. The
-    /// libraries are hashed by their deployed code, because a public function of a library runs by
-    /// `DELEGATECALL` and is not part of the code of the harness.
-    function _seedsKey() internal view returns (bytes32) {
-        return keccak256(
-            abi.encodePacked(
-                type(RoundTripFuzzHarness).creationCode,
-                FIXTURE_ATTEMPTS,
-                address(RoundTrip).codehash
-            )
-        );
-    }
-
     /// Whether `text` is one or more decimal digits and nothing else, as `vm.toString` writes a
     /// seed. `vm.parseUint` would also take `0x` and underscores, which a note never has.
     function _isDecimal(
@@ -466,7 +403,7 @@ contract RoundTripPrimitivesFuzzTest is RoundTripFuzzBase {
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
-    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    /// The search runs every time, so the seeds always belong to the code being tested.
     ///
     /// First it runs again every seed that failed on this machine and has not passed since, so
     /// that a failure is met before the fuzzer looks for anything new, and a test that still
@@ -487,9 +424,6 @@ contract RoundTripPrimitivesFuzzTest is RoundTripFuzzBase {
                 _clearFailed(TEST_NAME, failed[i]);
             }
         }
-        if (_loadSeeds(TEST_NAME)) {
-            return;
-        }
         for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
             try _harness.fixturePrimitives(seed) returns (bytes memory, uint256 size) {
                 _insertSeed(seed, size);
@@ -500,7 +434,6 @@ contract RoundTripPrimitivesFuzzTest is RoundTripFuzzBase {
         if (_seeds.length == 0) {
             revert NoAcceptedSeed("Primitives");
         }
-        _storeSeeds(TEST_NAME);
     }
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
@@ -547,7 +480,7 @@ contract RoundTripSizesFuzzTest is RoundTripFuzzBase {
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
-    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    /// The search runs every time, so the seeds always belong to the code being tested.
     ///
     /// First it runs again every seed that failed on this machine and has not passed since, so
     /// that a failure is met before the fuzzer looks for anything new, and a test that still
@@ -568,9 +501,6 @@ contract RoundTripSizesFuzzTest is RoundTripFuzzBase {
                 _clearFailed(TEST_NAME, failed[i]);
             }
         }
-        if (_loadSeeds(TEST_NAME)) {
-            return;
-        }
         for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
             try _harness.fixtureSizes(seed) returns (bytes memory, uint256 size) {
                 _insertSeed(seed, size);
@@ -581,7 +511,6 @@ contract RoundTripSizesFuzzTest is RoundTripFuzzBase {
         if (_seeds.length == 0) {
             revert NoAcceptedSeed("Sizes");
         }
-        _storeSeeds(TEST_NAME);
     }
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
@@ -628,7 +557,7 @@ contract RoundTripXFuzzTest is RoundTripFuzzBase {
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
-    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    /// The search runs every time, so the seeds always belong to the code being tested.
     ///
     /// First it runs again every seed that failed on this machine and has not passed since, so
     /// that a failure is met before the fuzzer looks for anything new, and a test that still
@@ -649,9 +578,6 @@ contract RoundTripXFuzzTest is RoundTripFuzzBase {
                 _clearFailed(TEST_NAME, failed[i]);
             }
         }
-        if (_loadSeeds(TEST_NAME)) {
-            return;
-        }
         for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
             try _harness.fixtureX(seed) returns (bytes memory, uint256 size) {
                 _insertSeed(seed, size);
@@ -662,7 +588,6 @@ contract RoundTripXFuzzTest is RoundTripFuzzBase {
         if (_seeds.length == 0) {
             revert NoAcceptedSeed("x");
         }
-        _storeSeeds(TEST_NAME);
     }
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
@@ -709,7 +634,7 @@ contract RoundTripAwkwardFuzzTest is RoundTripFuzzBase {
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
-    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    /// The search runs every time, so the seeds always belong to the code being tested.
     ///
     /// First it runs again every seed that failed on this machine and has not passed since, so
     /// that a failure is met before the fuzzer looks for anything new, and a test that still
@@ -730,9 +655,6 @@ contract RoundTripAwkwardFuzzTest is RoundTripFuzzBase {
                 _clearFailed(TEST_NAME, failed[i]);
             }
         }
-        if (_loadSeeds(TEST_NAME)) {
-            return;
-        }
         for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
             try _harness.fixtureAwkward(seed) returns (bytes memory, uint256 size) {
                 _insertSeed(seed, size);
@@ -743,7 +665,6 @@ contract RoundTripAwkwardFuzzTest is RoundTripFuzzBase {
         if (_seeds.length == 0) {
             revert NoAcceptedSeed("Awkward");
         }
-        _storeSeeds(TEST_NAME);
     }
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
@@ -790,7 +711,7 @@ contract RoundTripRoundTripOtherPrimitivesFuzzTest is RoundTripFuzzBase {
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
-    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    /// The search runs every time, so the seeds always belong to the code being tested.
     ///
     /// First it runs again every seed that failed on this machine and has not passed since, so
     /// that a failure is met before the fuzzer looks for anything new, and a test that still
@@ -813,9 +734,6 @@ contract RoundTripRoundTripOtherPrimitivesFuzzTest is RoundTripFuzzBase {
                 _clearFailed(TEST_NAME, failed[i]);
             }
         }
-        if (_loadSeeds(TEST_NAME)) {
-            return;
-        }
         for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
             try _harness.fixtureRoundTripOtherPrimitives(seed) returns (
                 bytes memory, uint256 size
@@ -828,7 +746,6 @@ contract RoundTripRoundTripOtherPrimitivesFuzzTest is RoundTripFuzzBase {
         if (_seeds.length == 0) {
             revert NoAcceptedSeed("RoundTrip.OtherPrimitives");
         }
-        _storeSeeds(TEST_NAME);
     }
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
@@ -875,7 +792,7 @@ contract RoundTripRoundTripSizesFuzzTest is RoundTripFuzzBase {
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
-    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    /// The search runs every time, so the seeds always belong to the code being tested.
     ///
     /// First it runs again every seed that failed on this machine and has not passed since, so
     /// that a failure is met before the fuzzer looks for anything new, and a test that still
@@ -896,9 +813,6 @@ contract RoundTripRoundTripSizesFuzzTest is RoundTripFuzzBase {
                 _clearFailed(TEST_NAME, failed[i]);
             }
         }
-        if (_loadSeeds(TEST_NAME)) {
-            return;
-        }
         for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
             try _harness.fixtureRoundTripSizes(seed) returns (bytes memory, uint256 size) {
                 _insertSeed(seed, size);
@@ -909,7 +823,6 @@ contract RoundTripRoundTripSizesFuzzTest is RoundTripFuzzBase {
         if (_seeds.length == 0) {
             revert NoAcceptedSeed("RoundTrip.Sizes");
         }
-        _storeSeeds(TEST_NAME);
     }
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
