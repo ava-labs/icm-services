@@ -34,7 +34,7 @@ done
 
 # Generated fuzz tests import forge-std and are resolved from the repo root.
 cd "$REPO_PATH"
-for file in icm-macros/testing/*/expected/tests/generated/*.sol; do
+for file in tools/icm-macros/testing/*/expected/tests/generated/*.sol; do
     if output=$(solc --via-ir --bin --base-path . --include-path lib \
         @forge-std=lib/forge-std/src "$file" 2>&1); then
         echo "ok      $file"
