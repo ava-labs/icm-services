@@ -109,8 +109,9 @@ abstract contract TeleporterMessageV2FuzzBase is Test {
     TeleporterMessageV2FuzzHarness internal _harness = new TeleporterMessageV2FuzzHarness();
 
     /// The seeds that gave a value `setUp` found accepted, smallest packed value first. The
-    /// fuzzer shrinks `pick` towards 0, so a failure tends towards a smaller value, though the
-    /// shrinker does not always get to the smallest.
+    /// fuzzer shrinks `pick` towards 0, so a failure tends towards a smaller value, but the
+    /// counterexample is not minimal: the shrinker may stop at a larger failing seed although a
+    /// smaller one fails too.
     uint256[] internal _seeds;
 
     /// The packed size of the value of each seed in `_seeds`. Only `setUp` uses it, while
@@ -300,8 +301,9 @@ contract TeleporterMessageV2TeleporterV2ParsingTeleporterMessageV2FuzzTest is
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
     /// the run is the round trip and nothing else. `pick` is an index into the seeds, which are
-    /// ordered by size, so the shrinker, which only gets part of the way, still heads for smaller
-    /// values.
+    /// ordered by size, so the shrinker heads for smaller values. Coverage is partial, though: the
+    /// fuzzer runs a limited number of picks, so not every accepted seed is tried, and a failure
+    /// it reports is not the smallest one.
     function testFuzzRoundTrip(
         uint256 pick
     ) public {
@@ -385,8 +387,9 @@ contract TeleporterMessageV2TeleporterV2ParsingTeleporterICMMessageFuzzTest is
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
     /// the run is the round trip and nothing else. `pick` is an index into the seeds, which are
-    /// ordered by size, so the shrinker, which only gets part of the way, still heads for smaller
-    /// values.
+    /// ordered by size, so the shrinker heads for smaller values. Coverage is partial, though: the
+    /// fuzzer runs a limited number of picks, so not every accepted seed is tried, and a failure
+    /// it reports is not the smallest one.
     function testFuzzRoundTrip(
         uint256 pick
     ) public {
