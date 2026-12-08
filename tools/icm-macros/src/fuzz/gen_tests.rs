@@ -137,14 +137,15 @@ fn relative_imports_of(text: &str) -> Vec<&str> {
 /// removed, or when its factories can no longer be built. It would import functions that are gone,
 /// so the profile would no longer compile. A file is stale when it is not one of `kept` and
 ///
-/// - the source it is named after is in the compile set and has no `#[pack]` left, or
+/// - it imports the source it is named after, that source is in this pass's input, and no test was
+///   made for it (its structs lost `#[pack]` or `#[unpack]`, are `#[fuzz(ignore)]`, or can no
+///   longer be built), or
 /// - it imports a file that is not there any more.
 ///
 /// "Not produced this run" alone is not enough: a build that is not from scratch can run the rules
-/// without producing anything for sources it has already built, and those files are not stale. A
-/// source that has `#[pack]` but whose factories can no longer be built is therefore not caught
-/// here. Only a file in
-/// `tests/generated` that is named `*.fuzz.t.sol` and carries the generated marker is touched, so a
+/// without producing anything for sources it has already built, and those files are not stale. The
+/// source is found by the path the file imports, so a same-named file elsewhere does not count.
+/// Only a file in `tests/generated` that is named `*.fuzz.t.sol` and carries the generated marker is touched, so a
 /// test that somebody wrote there stays.
 fn remove_stale(data: &mut PreprocessingData<'_>, kept: &[GeneratedFile]) -> eyre::Result<()> {
     // Compared without the project root, since the compile set and the disk may name a file
@@ -164,13 +165,13 @@ fn remove_stale(data: &mut PreprocessingData<'_>, kept: &[GeneratedFile]) -> eyr
         path.parent()
             .is_some_and(|parent| dirs.iter().any(|dir| dir == parent))
     };
-    // Whether each source, by file stem, still has a `#[pack]` on a struct.
-    let mut packs: BTreeMap<String, bool> = BTreeMap::new();
-    for (path, source) in data.input.iter().filter(|(path, _)| !in_generated(path)) {
-        if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
-            *packs.entry(stem.to_string()).or_default() |= source.content.contains("#[pack");
-        }
-    }
+    // The sources of this pass, which is where a generated file's own source is looked for.
+    let inputs: BTreeSet<PathBuf> = data
+        .input
+        .iter()
+        .filter(|(path, _)| !in_generated(path))
+        .map(|(path, _)| relative(path))
+        .collect();
     let is_stale = |path: &Path, text: &str| {
         let Some(stem) = path
             .file_name()
@@ -179,17 +180,24 @@ fn remove_stale(data: &mut PreprocessingData<'_>, kept: &[GeneratedFile]) -> eyr
         else {
             return false;
         };
-        in_generated(path)
+        if !(in_generated(path)
             && text
                 .lines()
                 .take(8)
                 .any(|line| line.contains(GENERATED_MARKER))
-            && !kept.contains(&relative(path))
-            && (packs.get(stem) == Some(&false)
-                || relative_imports_of(text).into_iter().any(|import| {
-                    let parent = path.parent().unwrap_or(Path::new(""));
-                    !data.root_dir.join(parent).join(import).exists()
-                }))
+            && !kept.contains(&relative(path)))
+        {
+            return false;
+        }
+        let parent = relative(path.parent().unwrap_or(Path::new("")));
+        relative_imports_of(text).into_iter().any(|import| {
+            let target = normalize(&parent.join(import));
+            // An import that is gone, or the source the file is named after, which this pass has
+            // seen and made no test for.
+            !data.root_dir.join(&target).exists()
+                || (target.file_stem().and_then(|name| name.to_str()) == Some(stem)
+                    && inputs.contains(&target))
+        })
     };
 
     let stale: Vec<PathBuf> = data
@@ -217,6 +225,21 @@ fn remove_stale(data: &mut PreprocessingData<'_>, kept: &[GeneratedFile]) -> eyr
         }
     }
     Ok(())
+}
+
+/// `path` with its `.` and `..` components resolved, without touching the disk.
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir if out.file_name().is_some() => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// The files that hold the tests of `emitted`, in path order.
