@@ -265,15 +265,26 @@ contract ICMICMSerializeICMMessageFuzzTest is ICMFuzzBase {
         _markFailed(TEST_NAME, seed);
         (bytes memory fixture,) = _harness.fixtureICMSerializeICMMessage(seed);
         ICMMessage memory built = abi.decode(fixture, (ICMMessage));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
         vm.resumeGasMetering();
 
         bytes memory packed = _harness.callPackICMSerializeICMMessage(built);
         (uint256 read, ICMMessage memory unpacked) =
             _harness.callUnpackICMSerializeICMMessage(packed);
 
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackICMSerializeICMMessage(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackICMSerializeICMMessage(unpacked),
+            packed,
+            string.concat(at, "packing the unpacked value gave other bytes")
+        );
+        assertEq(
+            keccak256(abi.encode(unpacked)),
+            keccak256(abi.encode(built)),
+            string.concat(at, "the unpacked value is not the built one")
+        );
 
         // An assertion that records a failure instead of reverting would get here too.
         if (!failed()) {

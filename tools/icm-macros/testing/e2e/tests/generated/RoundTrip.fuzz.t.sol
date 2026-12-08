@@ -458,14 +458,25 @@ contract RoundTripPrimitivesFuzzTest is RoundTripFuzzBase {
         _markFailed(TEST_NAME, seed);
         (bytes memory fixture,) = _harness.fixturePrimitives(seed);
         Primitives memory built = abi.decode(fixture, (Primitives));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
         vm.resumeGasMetering();
 
         bytes memory packed = _harness.callPackPrimitives(built);
         (uint256 read, Primitives memory unpacked) = _harness.callUnpackPrimitives(packed);
 
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackPrimitives(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackPrimitives(unpacked),
+            packed,
+            string.concat(at, "packing the unpacked value gave other bytes")
+        );
+        assertEq(
+            keccak256(abi.encode(unpacked)),
+            keccak256(abi.encode(built)),
+            string.concat(at, "the unpacked value is not the built one")
+        );
 
         // An assertion that records a failure instead of reverting would get here too.
         if (!failed()) {
@@ -536,14 +547,25 @@ contract RoundTripSizesFuzzTest is RoundTripFuzzBase {
         _markFailed(TEST_NAME, seed);
         (bytes memory fixture,) = _harness.fixtureSizes(seed);
         Sizes memory built = abi.decode(fixture, (Sizes));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
         vm.resumeGasMetering();
 
         bytes memory packed = _harness.callPackSizes(built);
         (uint256 read, Sizes memory unpacked) = _harness.callUnpackSizes(packed);
 
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackSizes(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackSizes(unpacked),
+            packed,
+            string.concat(at, "packing the unpacked value gave other bytes")
+        );
+        assertEq(
+            keccak256(abi.encode(unpacked)),
+            keccak256(abi.encode(built)),
+            string.concat(at, "the unpacked value is not the built one")
+        );
 
         // An assertion that records a failure instead of reverting would get here too.
         if (!failed()) {
@@ -614,14 +636,25 @@ contract RoundTripXFuzzTest is RoundTripFuzzBase {
         _markFailed(TEST_NAME, seed);
         (bytes memory fixture,) = _harness.fixtureX(seed);
         x memory built = abi.decode(fixture, (x));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
         vm.resumeGasMetering();
 
         bytes memory packed = _harness.callPackX(built);
         (uint256 read, x memory unpacked) = _harness.callUnpackX(packed);
 
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackX(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackX(unpacked),
+            packed,
+            string.concat(at, "packing the unpacked value gave other bytes")
+        );
+        assertEq(
+            keccak256(abi.encode(unpacked)),
+            keccak256(abi.encode(built)),
+            string.concat(at, "the unpacked value is not the built one")
+        );
 
         // An assertion that records a failure instead of reverting would get here too.
         if (!failed()) {
@@ -692,14 +725,25 @@ contract RoundTripAwkwardFuzzTest is RoundTripFuzzBase {
         _markFailed(TEST_NAME, seed);
         (bytes memory fixture,) = _harness.fixtureAwkward(seed);
         Awkward memory built = abi.decode(fixture, (Awkward));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
         vm.resumeGasMetering();
 
         bytes memory packed = _harness.callPackAwkward(built);
         (uint256 read, Awkward memory unpacked) = _harness.callUnpackAwkward(packed);
 
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackAwkward(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackAwkward(unpacked),
+            packed,
+            string.concat(at, "packing the unpacked value gave other bytes")
+        );
+        assertEq(
+            keccak256(abi.encode(unpacked)),
+            keccak256(abi.encode(built)),
+            string.concat(at, "the unpacked value is not the built one")
+        );
 
         // An assertion that records a failure instead of reverting would get here too.
         if (!failed()) {
@@ -774,14 +818,21 @@ contract RoundTripRoundTripOtherPrimitivesFuzzTest is RoundTripFuzzBase {
         _markFailed(TEST_NAME, seed);
         (bytes memory fixture,) = _harness.fixtureRoundTripOtherPrimitives(seed);
         RoundTrip.OtherPrimitives memory built = abi.decode(fixture, (RoundTrip.OtherPrimitives));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
         vm.resumeGasMetering();
 
         bytes memory packed = _harness.callPackRoundTripOtherPrimitives(built);
         (uint256 read, RoundTrip.OtherPrimitives memory unpacked) =
             _harness.callUnpackRoundTripOtherPrimitives(packed);
 
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackRoundTripOtherPrimitives(unpacked), packed);
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackRoundTripOtherPrimitives(unpacked),
+            packed,
+            string.concat(at, "packing the unpacked value gave other bytes")
+        );
 
         // An assertion that records a failure instead of reverting would get here too.
         if (!failed()) {
@@ -852,14 +903,25 @@ contract RoundTripRoundTripSizesFuzzTest is RoundTripFuzzBase {
         _markFailed(TEST_NAME, seed);
         (bytes memory fixture,) = _harness.fixtureRoundTripSizes(seed);
         RoundTrip.Sizes memory built = abi.decode(fixture, (RoundTrip.Sizes));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
         vm.resumeGasMetering();
 
         bytes memory packed = _harness.callPackRoundTripSizes(built);
         (uint256 read, RoundTrip.Sizes memory unpacked) = _harness.callUnpackRoundTripSizes(packed);
 
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackRoundTripSizes(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackRoundTripSizes(unpacked),
+            packed,
+            string.concat(at, "packing the unpacked value gave other bytes")
+        );
+        assertEq(
+            keccak256(abi.encode(unpacked)),
+            keccak256(abi.encode(built)),
+            string.concat(at, "the unpacked value is not the built one")
+        );
 
         // An assertion that records a failure instead of reverting would get here too.
         if (!failed()) {
