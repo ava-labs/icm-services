@@ -9,8 +9,8 @@ use solar::sema::Gcx;
 use solar::sema::hir::{ContractId, Enum, ExprKind, ItemId, Struct, TypeKind};
 
 use crate::common::{
-    AssertDef, CaptureType, LengthSpec, LengthType, custom_type_name, elementary_type_name,
-    qualified_type_name_at,
+    ASSERT_MESSAGE, AssertDef, CaptureType, LengthSpec, LengthType, custom_type_name,
+    elementary_type_name, qualified_type_name_at,
 };
 use crate::unpack::hooks::UnpackArgs;
 
