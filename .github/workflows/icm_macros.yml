@@ -50,7 +50,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             tools/icm-macros/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('tools/icm-macros/Cargo.lock', 'tools/icm-macros/Cargo.toml', 'tools/icm-macros/src/**') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('tools/icm-macros/Cargo.lock', 'tools/icm-macros/Cargo.toml', 'tools/icm-macros/src/**', 'tools/icm-macros/templates/**') }}
           restore-keys: ${{ runner.os }}-cargo-
 
       - name: Format
@@ -85,7 +85,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             tools/icm-macros/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('tools/icm-macros/Cargo.lock', 'tools/icm-macros/Cargo.toml', 'tools/icm-macros/src/**') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('tools/icm-macros/Cargo.lock', 'tools/icm-macros/Cargo.toml', 'tools/icm-macros/src/**', 'tools/icm-macros/templates/**') }}
           restore-keys: ${{ runner.os }}-cargo-
 
       - name: Build
@@ -129,3 +129,14 @@ jobs:
         run: |
           export PATH=$PATH:$HOME/.foundry/bin:$HOME/.local/bin
           FOUNDRY_PROFILE=macros reforge test
+
+      - name: Fail if generated fuzz tests are out of date
+        run: |
+          # git diff alone ignores untracked files, so a newly generated file that was
+          # never committed would pass. git status covers modified, deleted and untracked.
+          if [ -n "$(git status --porcelain -uall -- '*/tests/generated/*')" ]; then
+            git status --short -uall -- '*/tests/generated/*'
+            git --no-pager diff -- '*/tests/generated/*'
+            echo 'Generated fuzz tests are out of date. Run FOUNDRY_PROFILE=macros reforge test (twice if a file is new) and commit the results.'
+            exit 1
+          fi

@@ -23,7 +23,7 @@ use solar::sema::Gcx;
 use solar::sema::hir::{self, ContractId, SourceId};
 
 use crate::common::LengthSpec;
-use crate::fuzz::{self, derive_fuzz_with, record_fuzz_annotations};
+use crate::fuzz::{self, derive_fuzz_tests_with, derive_fuzz_with, record_fuzz_annotations};
 use crate::pack::derive_pack_with;
 use crate::unpack::derive_unpack_with;
 
@@ -103,6 +103,20 @@ impl ItemRecord {
             .filter_map(|generated| generated.fields.get(index))
             .filter(|field| field.mode == FieldMode::Method)
             .any(|field| matches!(field.length, Some(LengthSpec::Constant(_))))
+    }
+
+    /// Whether the field at `index` is skipped in some recorded direction, `pack(ignore)` or
+    /// `unpack(default)`. Its value then does not survive a round trip.
+    pub fn skipped_in_any_direction(&self, index: usize) -> bool {
+        [&self.pack, &self.unpack]
+            .into_iter()
+            .flatten()
+            .any(|generated| {
+                generated
+                    .fields
+                    .get(index)
+                    .is_some_and(|field| field.mode == FieldMode::Skipped)
+            })
     }
 
     /// Whether the field at `index` is skipped in every recorded direction: it is neither
@@ -302,7 +316,8 @@ fn run_rules(
     derive_pack_with(ctx, data, &mut state)?;
     derive_unpack_with(ctx, data, &mut state)?;
     record_fuzz_annotations(ctx, data, &mut state)?;
-    derive_fuzz_with(ctx, data, &state)?;
+    let emitted = derive_fuzz_with(ctx, data, &state)?;
+    derive_fuzz_tests_with(ctx, data, &state, &emitted)?;
     Ok(state)
 }
 
