@@ -152,7 +152,8 @@ func decodeZKPublicValues(publicValuesHex string) decodedPublicValues {
 	}
 }
 
-// packZKAttestation produces the attestation blob that _verifyZKAttestation decodes into (publicValues, proofBytes)
+// packZKAttestation produces the attestation blob that ZKValidatorSetRegistry's _verifyAttestation decodes into
+// (publicValues, proofBytes)
 func packZKAttestation(fixture zkFixture) []byte {
 	bytesT, err := abi.NewType("bytes", "", nil)
 	Expect(err).Should(BeNil())
