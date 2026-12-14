@@ -269,7 +269,7 @@ An `APIConfig` describes how to reach an API. It is used for the two API nodes a
 
   - Map of contract addresses to the config options of the protocol at that address. Which contract address to use depends on the protocol, see [Message protocols](#message-protocols). Each `MessageProtocolConfig` has the following configuration:
 
-    `"message-format": "teleporter" | "teleporter-v2" | "off-chain-registry"`
+    `"message-format": "teleporter" | "teleporter-v2" | "off-chain-registry" | "zk"`
 
     - Required. The message protocol of the contract.
 
@@ -338,6 +338,34 @@ Each entry of a source blockchain's `message-contracts` selects a message protoc
   `"teleporter-registry-address": string`
 
   - Required. The address of the `TeleporterRegistry` contract that the messages are delivered to.
+
+`"message-format": "zk"`
+
+- Relays TeleporterV2 messages from Ethereum to an Avalanche destination blockchain. These messages are not signed by Avalanche validators. Instead, the relayer proves to a `ZKAdapter` contract on the destination blockchain that the message was sent on Ethereum, against a beacon block that the adapter has already confirmed (see [ZK consensus updaters](#zk-consensus-updaters)). The contract address of the entry is the address of the `ZKAdapter` contract on the source blockchain. A source blockchain whose `message-contracts` are all `zk` is not an Avalanche blockchain: its `subnet-id` still has to be a valid ID, but it is not used, and the relayer does not track its validators. This protocol and the `ZKAdapter` contract are unaudited and should not be used in production. It has the following `settings`:
+
+  `"reward-address": string`
+
+  - Required. The address that will receive the rewards for the messages delivered by the relayer.
+
+  `"adapter-address": string`
+
+  - Required. The address of the `ZKAdapter` contract on the destination blockchain.
+
+  `"teleporter-address": string`
+
+  - Required. The address of the `TeleporterMessengerV2` contract on the destination blockchain.
+
+  `"beacon-genesis-time": unsigned integer`
+
+  - Required. The genesis time of the source blockchain's beacon chain, in Unix seconds. It is specific to the network, for example `1606824023` for Ethereum mainnet.
+
+  `"seconds-per-slot": unsigned integer`
+
+  - Required. The slot duration of the source blockchain's beacon chain, in seconds. It must be greater than `0`.
+
+  `"beacon-api-url": string`
+
+  - Required. The URL of a beacon node API. The relayer fetches the beacon blocks and states that it builds its proofs from there.
 
 #### Destination blockchains
 
@@ -481,6 +509,37 @@ Each entry of a source blockchain's `message-contracts` selects a message protoc
   `"tx-inclusion-timeout-seconds": unsigned integer`
 
   - The time in seconds to wait for a transaction delivering a message to be included in a block. Defaults to `30`.
+
+#### ZK consensus updaters
+
+`"zk-consensus-updaters": []ZKConsensusUpdater`
+
+- The list of `ZKAdapter` contracts on destination chains to keep up to date. For each entry, the relayer polls a proof source for SP1 Helios proofs of Ethereum consensus and submits them to the adapter, which confirms the beacon blocks that [`zk`](#message-protocols) messages are proven against. The relayer does not have a proof source yet, so for now it exits at startup if any updater is configured (see [#1626](https://github.com/ava-labs/icm-services/issues/1626)). Each `ZKConsensusUpdater` has the following configuration:
+
+  `"rpc-endpoint": string`
+
+  - Required. The URL of the RPC endpoint of the API node of the destination chain that the `ZKAdapter` contract is deployed on. Like the endpoint of an external EVM destination, this is a string and not an `APIConfig`.
+
+  `"adapter-address": string`
+
+  - Required. The address of the `ZKAdapter` contract.
+
+  `"private-key": string`
+
+  - Required. The hex-encoded private key to use for signing the transactions that submit proofs to the adapter. It must not be the key of any other account in the configuration, because their transactions would otherwise conflict on the nonce of a shared account.
+  - Please note that the private key should be exclusive to the relayer, see [Private Key Management](#private-key-management).
+
+  `"poll-interval-seconds": unsigned integer`
+
+  - The interval in seconds at which the relayer polls the proof source for new proofs. Defaults to `10`.
+
+  `"max-gas-price-gwei": unsigned integer`
+
+  - The maximum gas price (in GWEI) at which the relayer will submit a proof. If the gas price suggested by the destination chain is higher, the submission is deferred to the next poll. If zero or left unset, there is no maximum.
+
+  `"tx-inclusion-timeout-seconds": unsigned integer`
+
+  - The time in seconds to wait for a transaction submitting a proof to be included in a block. A transaction that is not included in time is followed up on the next poll. Defaults to `30`.
 
 ## Architecture
 
