@@ -40,8 +40,7 @@ import (
 	"github.com/ava-labs/libevm/crypto"
 	"github.com/ava-labs/libevm/ethclient"
 	"go.uber.org/atomic"
-	// Sets GOMAXPROCS to the CPU quota for containerized environments
-	_ "go.uber.org/automaxprocs"
+	_ "go.uber.org/automaxprocs" // Sets GOMAXPROCS to the CPU quota for containerized environments
 	"go.uber.org/zap"
 	"golang.org/x/sync/errgroup"
 )
