@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"sync"
 	"time"
@@ -58,8 +59,8 @@ type AppRequestNetwork struct {
 	handler *RelayerExternalHandler
 	logger  logging.Logger
 
-	// The set of subnetIDs to track. Shared with the underlying Network object, so access
-	// must be protected by the trackedSubnetsLock
+	// The set of subnetIDs to track, besides the Primary Network. Access must be protected
+	// by the trackedSubnetsLock
 	trackedSubnets set.Set[ids.ID]
 	// invariant: members of lruSubnets should always be exactly the same as trackedSubnets
 	// and the size of lruSubnets should be less than or equal to maxNumSubnets
@@ -84,6 +85,15 @@ func NewNetwork(
 	cfg Config,
 	validatorSetsCacheSize uint64,
 ) (*AppRequestNetwork, error) {
+	// The Primary Network must not be explicitly tracked, so leave it out of the set given to
+	// TestNetworkConfig. That set is a copy: [trackedSubnets] belongs to the caller, which may go
+	// on using it, for example to pick the subnets its health check covers.
+	networkSubnets := maps.Clone(trackedSubnets)
+	networkSubnets.Remove(constants.PrimaryNetworkID)
+	if networkSubnets.Len() > maxNumSubnets {
+		return nil, errTrackingTooManySubnets
+	}
+
 	metrics := NewAppRequestNetworkMetrics(relayerRegistry)
 
 	// Create the handler for handling inbound app responses
@@ -103,17 +113,11 @@ func NewNetwork(
 
 	manager := snowVdrs.NewManager()
 
-	// Primary network must not be explicitly tracked so removing it prior to creating TestNetworkConfig
-	trackedSubnets.Remove(constants.PrimaryNetworkID)
-	if trackedSubnets.Len() > maxNumSubnets {
-		return nil, errTrackingTooManySubnets
-	}
-	trackedSubnetsLock := new(sync.RWMutex)
 	testNetworkConfig, err := network.NewTestNetworkConfig(
 		peerNetworkRegistry,
 		networkID,
 		manager,
-		trackedSubnets,
+		networkSubnets,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create test network config: %w", err)
@@ -205,14 +209,12 @@ func NewNetwork(
 	go logger.RecoverAndPanic(func() {
 		testNetwork.Dispatch()
 	})
+	// The network reads [networkSubnets] without the trackedSubnetsLock, so the set that
+	// TrackSubnet changes has to be another copy.
 	lruSubnets := linked.NewHashmapWithSize[ids.ID, interface{}](maxNumSubnets)
-	for _, subnetID := range trackedSubnets.List() {
-		lruSubnets.Put(subnetID, nil)
-	}
-
 	localTrackedSubnets := set.NewSet[ids.ID](maxNumSubnets)
-
-	for _, subnetID := range trackedSubnets.List() {
+	for subnetID := range networkSubnets {
+		lruSubnets.Put(subnetID, nil)
 		localTrackedSubnets.Add(subnetID)
 	}
 
@@ -224,7 +226,7 @@ func NewNetwork(
 		handler:                handler,
 		logger:                 logger,
 		trackedSubnets:         localTrackedSubnets,
-		trackedSubnetsLock:     trackedSubnetsLock,
+		trackedSubnetsLock:     new(sync.RWMutex),
 		lruSubnets:             lruSubnets,
 		validatorRefreshPeriod: cfg.GetValidatorRefreshPeriod(),
 		validatorManager:       validatorManager,

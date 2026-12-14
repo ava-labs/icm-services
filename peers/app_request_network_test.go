@@ -4,6 +4,7 @@
 package peers
 
 import (
+	"maps"
 	"sync"
 	"testing"
 
@@ -256,4 +257,20 @@ func makeValidator(t *testing.T, weight uint64, numNodeIDs int) snowVdrs.Warp {
 		Weight:         weight,
 		NodeIDs:        nodeIDs,
 	}
+}
+
+// NewNetwork has to leave the Primary Network out of the set it gives the avalanchego network,
+// but the set it is passed is the caller's own, and the caller may go on using it.
+func TestNewNetworkDoesNotModifyTrackedSubnets(t *testing.T) {
+	// One subnet over the limit makes NewNetwork return as soon as it has worked out the
+	// network's tracked subnets, before it uses any other argument.
+	trackedSubnets := set.Of(constants.PrimaryNetworkID)
+	for range maxNumSubnets + 1 {
+		trackedSubnets.Add(ids.GenerateTestID())
+	}
+	want := maps.Clone(trackedSubnets)
+
+	_, err := NewNetwork(t.Context(), logging.NoLog{}, nil, nil, nil, trackedSubnets, nil, nil, 0)
+	require.ErrorIs(t, err, errTrackingTooManySubnets)
+	require.True(t, want.Equals(trackedSubnets), "NewNetwork changed the caller's tracked subnets")
 }
