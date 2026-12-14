@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/ava-labs/avalanchego/ids"
@@ -9,6 +10,16 @@ import (
 	"github.com/ava-labs/icm-services/utils"
 	"github.com/ava-labs/libevm/common"
 )
+
+const (
+	defaultMaxBlocksPerRequest = 200
+	// maxBlocksPerRequestLimit is the largest log range the relayer already queries elsewhere
+	// (destinationBlockRange in relayer/messages/zk). A larger value is almost certainly a mistake,
+	// such as a negative number that the weakly typed config decoder turns into a huge uint64.
+	maxBlocksPerRequestLimit = 10_000
+)
+
+var errMaxBlocksPerRequestTooLarge = errors.New("max-blocks-per-request is too large")
 
 // Source blockchain configuration.
 // Specifies how to connect to and listen for messages on the source blockchain.
@@ -23,6 +34,7 @@ type SourceBlockchain struct {
 	MessageContracts                  map[string]MessageProtocolConfig `mapstructure:"message-contracts" json:"message-contracts"`                                         //nolint:lll
 	SupportedDestinations             []*SupportedDestination          `mapstructure:"supported-destinations" json:"supported-destinations"`                               //nolint:lll
 	ProcessHistoricalBlocksFromHeight uint64                           `mapstructure:"process-historical-blocks-from-height" json:"process-historical-blocks-from-height"` //nolint:lll
+	MaxBlocksPerRequest               uint64                           `mapstructure:"max-blocks-per-request" json:"max-blocks-per-request,omitempty"`                     //nolint:lll
 	AllowedOriginSenderAddresses      []string                         `mapstructure:"allowed-origin-sender-addresses" json:"allowed-origin-sender-addresses"`             //nolint:lll
 
 	// convenience fields to access parsed data after initialization
@@ -33,9 +45,20 @@ type SourceBlockchain struct {
 }
 
 // Validates the source subnet configuration, including verifying that the supported destinations are present in
-// destinationBlockchainIDs. Does not modify the public fields as derived from the configuration passed to the
-// application, but does initialize private fields available through getters.
+// destinationBlockchainIDs. Fills in defaults for unset optional public fields, and initializes private fields
+// available through getters.
 func (s *SourceBlockchain) Validate(destinationBlockchainIDs *set.Set[string]) error {
+	if s.MaxBlocksPerRequest == 0 {
+		s.MaxBlocksPerRequest = defaultMaxBlocksPerRequest
+	}
+	if s.MaxBlocksPerRequest > maxBlocksPerRequestLimit {
+		return fmt.Errorf(
+			"%w: %d, the maximum is %d",
+			errMaxBlocksPerRequestTooLarge,
+			s.MaxBlocksPerRequest,
+			maxBlocksPerRequestLimit,
+		)
+	}
 	if err := s.RPCEndpoint.Validate(); err != nil {
 		return fmt.Errorf("invalid rpc-endpoint in source subnet configuration: %w", err)
 	}

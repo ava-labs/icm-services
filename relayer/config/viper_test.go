@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"testing"
 
@@ -61,4 +62,26 @@ func TestBuildConfig(t *testing.T) {
 		},
 		AccountPrivateKey: "0x7493...",
 	}, cfg.DestinationBlockchains[0])
+}
+
+// The relayer rejects unknown config keys, so the documented key must decode into the field.
+func TestBuildConfigMaxBlocksPerRequest(t *testing.T) {
+	cfgBytes, err := os.ReadFile("../../sample-relayer-config.json")
+	require.NoError(t, err)
+	var rawConfig map[string]any
+	require.NoError(t, json.Unmarshal(cfgBytes, &rawConfig))
+	sourceBlockchains, ok := rawConfig["source-blockchains"].([]any)
+	require.True(t, ok)
+	firstSourceBlockchain, ok := sourceBlockchains[0].(map[string]any)
+	require.True(t, ok)
+	firstSourceBlockchain["max-blocks-per-request"] = 100
+	cfgBytes, err = json.Marshal(rawConfig)
+	require.NoError(t, err)
+
+	v := viper.New()
+	v.SetConfigType("json")
+	require.NoError(t, v.ReadConfig(bytes.NewReader(cfgBytes)))
+	cfg, err := BuildConfig(v)
+	require.NoError(t, err)
+	require.Equal(t, uint64(100), cfg.SourceBlockchains[0].MaxBlocksPerRequest)
 }
