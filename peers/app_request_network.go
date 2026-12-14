@@ -271,6 +271,11 @@ func (n *AppRequestNetwork) TrackSubnet(ctx context.Context, subnetID ids.ID) {
 	// signature aggregator tracks the signing subnet of every message. It must not take one of
 	// the maxNumSubnets slots, where it could evict a subnet that needs one.
 	if subnetID == constants.PrimaryNetworkID {
+		// The periodic refresh normally loads its validators. If the refresh at startup failed,
+		// none are loaded until the next one, so fetch them here in the meantime.
+		if !n.validatorManager.hasTrackedValidators(subnetID) {
+			n.validatorManager.UpdateTrackedValidatorSet(ctx, subnetID)
+		}
 		return
 	}
 	// Track the subnet. Update the validator set if we weren't already tracking it.

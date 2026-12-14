@@ -149,6 +149,11 @@ func (v *ValidatorManager) UpdateTrackedValidatorSet(
 	return v.updatedTrackedValidators(subnetID, vdrs)
 }
 
+// hasTrackedValidators reports whether any validators of the subnet are loaded in the manager.
+func (v *ValidatorManager) hasTrackedValidators(subnetID ids.ID) bool {
+	return v.manager.NumValidators(subnetID) > 0
+}
+
 func (v *ValidatorManager) updatedTrackedValidators(
 	subnetID ids.ID,
 	vdrs snowVdrs.WarpSet,
