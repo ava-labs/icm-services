@@ -59,6 +59,8 @@ type destinationClient struct {
 	gasFeeConfig            *GasFeeConfig
 	logger                  logging.Logger
 	txInclusionTimeout      time.Duration
+	// Fetched from the chain when the client is created
+	warpConfig config.WarpConfig
 
 	// Epoch cache for Granite - cached per destination blockchain
 	epochValue        block.Epoch
@@ -100,6 +102,15 @@ func NewDestinationClient(
 		return nil, fmt.Errorf("failed to get chain ID from destination chain endpoint: %w", err)
 	}
 
+	subnetID, err := ids.FromString(destinationBlockchain.SubnetID)
+	if err != nil {
+		return nil, fmt.Errorf("could not decode destination subnet ID from string: %w", err)
+	}
+	warpConfig, err := fetchWarpConfig(subnetID, &rpcChainConfigClient{c: rpcClient})
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch warp config: %w", err)
+	}
+
 	// Create ProposerVM client for the destination chain
 	endpoint, err := url.Parse(destinationBlockchain.RPCEndpoint.BaseURL)
 	if err != nil {
@@ -125,6 +136,7 @@ func NewDestinationClient(
 		blockGasLimit:             destinationBlockchain.BlockGasLimit,
 		gasFeeConfig:              gasFeeConfig,
 		txInclusionTimeout:        time.Duration(destinationBlockchain.TxInclusionTimeoutSeconds) * time.Second,
+		warpConfig:                warpConfig,
 		proposerClient:            proposerClient,
 		epochDuration:             epochDuration,
 	}
@@ -232,6 +244,12 @@ func (c *destinationClient) DestinationBlockchainID() ids.ID {
 
 func (c *destinationClient) BlockGasLimit() uint64 {
 	return c.blockGasLimit
+}
+
+// WarpConfig returns the destination blockchain's Warp config, as fetched from the chain when the
+// client was created.
+func (c *destinationClient) WarpConfig() config.WarpConfig {
+	return c.warpConfig
 }
 
 // GetPChainHeightForDestination determines the appropriate P-Chain height for validator set selection.

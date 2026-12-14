@@ -4,7 +4,6 @@
 package config
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -13,19 +12,12 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/ava-labs/avalanchego/graft/subnet-evm/params"
-	"github.com/ava-labs/avalanchego/graft/subnet-evm/params/extras"
-	"github.com/ava-labs/avalanchego/graft/subnet-evm/plugin/evm"
-	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/warp"
-	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/precompileconfig"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/set"
 	basecfg "github.com/ava-labs/icm-services/config"
 	"github.com/ava-labs/icm-services/utils"
 	"github.com/ava-labs/libevm/common"
-	"github.com/ava-labs/libevm/core/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -42,19 +34,6 @@ func setupConfigJSON(t *testing.T, rootPath string, value string) string {
 	configFilePath := filepath.Join(rootPath, "config.json")
 	require.NoError(t, os.WriteFile(configFilePath, []byte(value), 0o600))
 	return configFilePath
-}
-
-type stubRPCClient struct {
-	chainConfig  *params.ChainConfigWithUpgradesJSON
-	latestHeader *types.Header
-}
-
-func (c *stubRPCClient) ChainConfig(ctx context.Context) (*params.ChainConfigWithUpgradesJSON, error) {
-	return c.chainConfig, nil
-}
-
-func (c *stubRPCClient) LatestHeader(ctx context.Context) (*types.Header, error) {
-	return c.latestHeader, nil
 }
 
 func TestMultipleSignersConfig(t *testing.T) {
@@ -409,322 +388,6 @@ func TestValidateMissingAPIConfig(t *testing.T) {
 	require.ErrorContains(t, cfg.Validate(), "failed to validate info API config")
 }
 
-func TestGetWarpConfig(t *testing.T) {
-	// This is necessary to support fetching warp config from the genesis block
-	evm.RegisterAllLibEVMExtras()
-	blockchainID, err := ids.FromString("p433wpuXyJiDhyazPYyZMJeaoPSW76CBZ2x7wrVPLgvokotXz")
-	require.NoError(t, err)
-	subnetID, err := ids.FromString("2PsShLjrFFwR51DMcAh8pyuwzLn1Ym3zRhuXLTmLCR1STk2mL6")
-	require.NoError(t, err)
-
-	beforeCurrentBlockTime1 := uint64(time.Date(2025, 9, 1, 0, 0, 0, 0, time.UTC).Unix())
-	beforeCurrentBlockTime2 := uint64(time.Date(2025, 9, 10, 0, 0, 0, 0, time.UTC).Unix())
-	afterCurrentBlockTime := uint64(time.Date(2025, 10, 1, 0, 0, 0, 0, time.UTC).Unix())
-
-	currentBlockTime := uint64(time.Date(2025, 9, 15, 0, 0, 0, 0, time.UTC).Unix())
-	currentBlock := types.NewBlock(&types.Header{
-		Time: currentBlockTime,
-	}, nil, nil, nil, nil)
-
-	testCases := []struct {
-		name                string
-		blockchainID        ids.ID
-		subnetID            ids.ID
-		chainConfig         params.ChainConfigWithUpgradesJSON
-		getChainConfigCalls int
-		expectedError       error
-		expectedWarpConfig  WarpConfig
-	}{
-		{
-			name:                "subnet genesis precompile",
-			blockchainID:        blockchainID,
-			subnetID:            subnetID,
-			getChainConfigCalls: 1,
-			chainConfig: params.ChainConfigWithUpgradesJSON{
-				ChainConfig: *params.WithExtra(
-					&params.ChainConfig{},
-					&extras.ChainConfig{
-						GenesisPrecompiles: extras.Precompiles{
-							warpConfigKey: &warp.Config{
-								QuorumNumerator: 0,
-							},
-						},
-					},
-				),
-			},
-			expectedError: nil,
-			expectedWarpConfig: WarpConfig{
-				QuorumNumerator:              warp.WarpDefaultQuorumNumerator,
-				RequirePrimaryNetworkSigners: false,
-			},
-		},
-		{
-			name:                "subnet genesis precompile non-default",
-			blockchainID:        blockchainID,
-			subnetID:            subnetID,
-			getChainConfigCalls: 1,
-			chainConfig: params.ChainConfigWithUpgradesJSON{
-				ChainConfig: *params.WithExtra(
-					&params.ChainConfig{},
-					&extras.ChainConfig{
-						GenesisPrecompiles: extras.Precompiles{
-							warpConfigKey: &warp.Config{
-								QuorumNumerator: 50,
-							},
-						},
-					},
-				),
-			},
-			expectedError: nil,
-			expectedWarpConfig: WarpConfig{
-				QuorumNumerator:              50,
-				RequirePrimaryNetworkSigners: false,
-			},
-		},
-		{
-			name:                "subnet upgrade precompile",
-			blockchainID:        blockchainID,
-			subnetID:            subnetID,
-			getChainConfigCalls: 1,
-			chainConfig: params.ChainConfigWithUpgradesJSON{
-				UpgradeConfig: extras.UpgradeConfig{
-					PrecompileUpgrades: []extras.PrecompileUpgrade{
-						{
-							Config: &warp.Config{
-								QuorumNumerator: 0,
-							},
-						},
-					},
-				},
-			},
-			expectedError: nil,
-			expectedWarpConfig: WarpConfig{
-				QuorumNumerator:              warp.WarpDefaultQuorumNumerator,
-				RequirePrimaryNetworkSigners: false,
-			},
-		},
-		{
-			name:                "subnet upgrade precompile non-default",
-			blockchainID:        blockchainID,
-			subnetID:            subnetID,
-			getChainConfigCalls: 1,
-			chainConfig: params.ChainConfigWithUpgradesJSON{
-				UpgradeConfig: extras.UpgradeConfig{
-					PrecompileUpgrades: []extras.PrecompileUpgrade{
-						{
-							Config: &warp.Config{
-								QuorumNumerator: 50,
-							},
-						},
-					},
-				},
-			},
-			expectedError: nil,
-			expectedWarpConfig: WarpConfig{
-				QuorumNumerator:              50,
-				RequirePrimaryNetworkSigners: false,
-			},
-		},
-		{
-			name:                "subnet multiple already activated upgrades",
-			blockchainID:        blockchainID,
-			subnetID:            subnetID,
-			getChainConfigCalls: 1,
-			chainConfig: params.ChainConfigWithUpgradesJSON{
-				UpgradeConfig: extras.UpgradeConfig{
-					PrecompileUpgrades: []extras.PrecompileUpgrade{
-						{
-							Config: &warp.Config{
-								Upgrade: precompileconfig.Upgrade{
-									BlockTimestamp: &beforeCurrentBlockTime1,
-								},
-								QuorumNumerator: 50,
-							},
-						},
-						{
-							Config: &warp.Config{
-								Upgrade: precompileconfig.Upgrade{
-									BlockTimestamp: &beforeCurrentBlockTime2,
-								},
-								QuorumNumerator:              60,
-								RequirePrimaryNetworkSigners: true,
-							},
-						},
-					},
-				},
-			},
-			expectedError: nil,
-			expectedWarpConfig: WarpConfig{
-				QuorumNumerator:              60,
-				RequirePrimaryNetworkSigners: true,
-			},
-		},
-		{
-			name:                "require primary network signers",
-			blockchainID:        blockchainID,
-			subnetID:            subnetID,
-			getChainConfigCalls: 1,
-			chainConfig: params.ChainConfigWithUpgradesJSON{
-				ChainConfig: *params.WithExtra(
-					&params.ChainConfig{},
-					&extras.ChainConfig{
-						GenesisPrecompiles: extras.Precompiles{
-							warpConfigKey: &warp.Config{
-								QuorumNumerator:              0,
-								RequirePrimaryNetworkSigners: true,
-							},
-						},
-					},
-				),
-			},
-			expectedError: nil,
-			expectedWarpConfig: WarpConfig{
-				QuorumNumerator:              warp.WarpDefaultQuorumNumerator,
-				RequirePrimaryNetworkSigners: true,
-			},
-		},
-		{
-			name:                "require primary network signers explicit false",
-			blockchainID:        blockchainID,
-			subnetID:            subnetID,
-			getChainConfigCalls: 1,
-			chainConfig: params.ChainConfigWithUpgradesJSON{
-				ChainConfig: *params.WithExtra(
-					&params.ChainConfig{},
-					&extras.ChainConfig{
-						GenesisPrecompiles: extras.Precompiles{
-							warpConfigKey: &warp.Config{
-								QuorumNumerator:              0,
-								RequirePrimaryNetworkSigners: false,
-							},
-						},
-					},
-				),
-			},
-			expectedError: nil,
-			expectedWarpConfig: WarpConfig{
-				QuorumNumerator:              warp.WarpDefaultQuorumNumerator,
-				RequirePrimaryNetworkSigners: false,
-			},
-		},
-		{
-			name:                "require primary network signers true in future",
-			blockchainID:        blockchainID,
-			subnetID:            subnetID,
-			getChainConfigCalls: 1,
-			chainConfig: params.ChainConfigWithUpgradesJSON{
-				ChainConfig: *params.WithExtra(
-					&params.ChainConfig{},
-					&extras.ChainConfig{
-						GenesisPrecompiles: extras.Precompiles{
-							warpConfigKey: &warp.Config{
-								QuorumNumerator:              0,
-								RequirePrimaryNetworkSigners: false,
-							},
-						},
-					},
-				),
-				UpgradeConfig: extras.UpgradeConfig{
-					PrecompileUpgrades: []extras.PrecompileUpgrade{
-						{
-							Config: &warp.Config{
-								Upgrade: precompileconfig.Upgrade{
-									BlockTimestamp: &beforeCurrentBlockTime1,
-								},
-								QuorumNumerator:              80,
-								RequirePrimaryNetworkSigners: false,
-							},
-						},
-						{
-							Config: &warp.Config{
-								Upgrade: precompileconfig.Upgrade{
-									BlockTimestamp: &afterCurrentBlockTime,
-								},
-								QuorumNumerator:              67,
-								RequirePrimaryNetworkSigners: true,
-							},
-						},
-					},
-				},
-			},
-			expectedError: nil,
-			expectedWarpConfig: WarpConfig{
-				QuorumNumerator:              80,
-				RequirePrimaryNetworkSigners: false,
-			},
-		},
-		{
-			name:                "upgrades listed out of order",
-			blockchainID:        blockchainID,
-			subnetID:            subnetID,
-			getChainConfigCalls: 1,
-			chainConfig: params.ChainConfigWithUpgradesJSON{
-				ChainConfig: *params.WithExtra(
-					&params.ChainConfig{},
-					&extras.ChainConfig{
-						GenesisPrecompiles: extras.Precompiles{
-							warpConfigKey: &warp.Config{
-								QuorumNumerator:              0,
-								RequirePrimaryNetworkSigners: false,
-							},
-						},
-					},
-				),
-				UpgradeConfig: extras.UpgradeConfig{
-					PrecompileUpgrades: []extras.PrecompileUpgrade{
-						{
-							Config: &warp.Config{
-								Upgrade: precompileconfig.Upgrade{
-									BlockTimestamp: &afterCurrentBlockTime,
-								},
-								QuorumNumerator:              80,
-								RequirePrimaryNetworkSigners: true,
-							},
-						},
-						{
-							Config: &warp.Config{
-								Upgrade: precompileconfig.Upgrade{
-									BlockTimestamp: &beforeCurrentBlockTime2,
-								},
-								QuorumNumerator:              90,
-								RequirePrimaryNetworkSigners: true,
-							},
-						},
-						{
-							Config: &warp.Config{
-								Upgrade: precompileconfig.Upgrade{
-									BlockTimestamp: &beforeCurrentBlockTime1,
-								},
-								QuorumNumerator:              80,
-								RequirePrimaryNetworkSigners: false,
-							},
-						},
-					},
-				},
-			},
-			expectedError: nil,
-			expectedWarpConfig: WarpConfig{
-				QuorumNumerator:              90,
-				RequirePrimaryNetworkSigners: true,
-			},
-		},
-	}
-
-	for _, testCase := range testCases {
-		t.Run(testCase.name, func(t *testing.T) {
-			client := stubRPCClient{
-				chainConfig:  &testCase.chainConfig,
-				latestHeader: currentBlock.Header(),
-			}
-
-			subnetWarpConfig, err := getWarpConfig(&client)
-			require.Equal(t, testCase.expectedError, err)
-			expectedWarpConfig := warpConfigFromSubnetWarpConfig(*subnetWarpConfig)
-			require.Equal(t, testCase.expectedWarpConfig, expectedWarpConfig)
-		})
-	}
-}
-
 func TestValidateSourceBlockchain(t *testing.T) {
 	validSourceCfg := SourceBlockchain{
 		BlockchainID: testBlockchainID,
@@ -834,125 +497,16 @@ func TestCountSuppliedSubnets(t *testing.T) {
 	require.Equal(t, 2, config.countSuppliedSubnets())
 }
 
-func TestInitializeTrackedSubnets(t *testing.T) {
-	sourceSubnetID1 := ids.GenerateTestID()
-	sourceSubnetID2 := ids.GenerateTestID()
-	destSubnetID1 := ids.GenerateTestID()
-	destSubnetID2 := ids.GenerateTestID()
-
-	destBlockchainID1 := ids.GenerateTestID()
-	destBlockchainID2 := ids.GenerateTestID()
-
-	cfg := &Config{
-		SourceBlockchains: []*SourceBlockchain{
-			{
-				subnetID: sourceSubnetID1,
-				SupportedDestinations: []*SupportedDestination{
-					&SupportedDestination{
-						BlockchainID: destBlockchainID1.String(),
-					},
-				},
-			},
-			{
-				subnetID: sourceSubnetID2,
-				SupportedDestinations: []*SupportedDestination{
-					&SupportedDestination{
-						BlockchainID: destBlockchainID2.String(),
-					},
-				},
-			},
-		},
-		DestinationBlockchains: []*DestinationBlockchain{
-			{
-				subnetID:     destSubnetID1,
-				blockchainID: destBlockchainID1,
-				warpConfig: WarpConfig{
-					RequirePrimaryNetworkSigners: false,
-				},
-			},
-			{
-				subnetID:     destSubnetID2,
-				blockchainID: destBlockchainID2,
-				warpConfig: WarpConfig{
-					RequirePrimaryNetworkSigners: true,
-				},
-			},
-		},
-	}
-
-	err := cfg.initializeTrackedSubnets()
-	require.NoError(t, err)
-
-	expectedSubnets := set.NewSet[ids.ID](3)
-	expectedSubnets.Add(sourceSubnetID1)
-	expectedSubnets.Add(sourceSubnetID2)
-	expectedSubnets.Add(destSubnetID1)
-
-	require.True(t, expectedSubnets.Equals(cfg.GetTrackedSubnets()))
-}
-
-// A ZK-only source (e.g. Ethereum) is not an Avalanche chain: its configured subnet ID names no
-// real subnet, so it must not be tracked. A source with any non-ZK protocol still is.
-func TestInitializeTrackedSubnetsSkipsZKOnlySources(t *testing.T) {
-	zkSubnetID := ids.GenerateTestID()
-	mixedSubnetID := ids.GenerateTestID()
-	teleporterSubnetID := ids.GenerateTestID()
-	destSubnetID := ids.GenerateTestID()
-
+// A ZK-only source (e.g. Ethereum) is not an Avalanche chain, so the relayer does not track its
+// subnet. A source with any non-ZK protocol, or with none, is not ZK-only.
+func TestSourceBlockchainIsZKOnly(t *testing.T) {
 	zk := Protocol{Address: common.HexToAddress("0x01"), Type: ZK}
 	teleporter := Protocol{Address: common.HexToAddress("0x02"), Type: TELEPORTER}
 
-	zkSource := &SourceBlockchain{subnetID: zkSubnetID, protocols: []Protocol{zk}}
-	mixedSource := &SourceBlockchain{subnetID: mixedSubnetID, protocols: []Protocol{zk, teleporter}}
-	teleporterSource := &SourceBlockchain{subnetID: teleporterSubnetID, protocols: []Protocol{teleporter}}
-
-	require.True(t, zkSource.IsZKOnly())
-	require.False(t, mixedSource.IsZKOnly())
-	require.False(t, teleporterSource.IsZKOnly())
-	require.False(t, (&SourceBlockchain{}).IsZKOnly(), "a source with no protocols is not ZK-only")
-
-	cfg := &Config{
-		SourceBlockchains: []*SourceBlockchain{zkSource, mixedSource, teleporterSource},
-		DestinationBlockchains: []*DestinationBlockchain{
-			{subnetID: destSubnetID, blockchainID: ids.GenerateTestID()},
-		},
-	}
-	require.NoError(t, cfg.initializeTrackedSubnets())
-
-	expectedSubnets := set.Of(mixedSubnetID, teleporterSubnetID, destSubnetID)
-	require.True(t, expectedSubnets.Equals(cfg.GetTrackedSubnets()))
-}
-
-// Validate must leave the tracked subnets to initializeTrackedSubnets. It once tracked every
-// destination's subnet itself, so a destination that requires Primary Network signers stayed
-// tracked: the relayer connected to validators that never sign for it, and network health
-// depended on them. A ZK-only source's bogus subnet ID must stay out as well.
-func TestValidatedConfigTracksOnlySigningSubnets(t *testing.T) {
-	zkSource := TestValidSourceBlockchainConfig
-	zkSource.BlockchainID = ids.GenerateTestID().String()
-	zkSource.SubnetID = ids.GenerateTestID().String()
-	zkSource.MessageContracts = map[string]MessageProtocolConfig{
-		"0x0000000000000000000000000000000000000001": {MessageFormat: ZK.String()},
-	}
-	teleporterSource := TestValidSourceBlockchainConfig
-	selfSigned := TestValidDestinationBlockchainConfig
-	selfSigned.SubnetID = ids.GenerateTestID().String()
-	selfSigned.BlockchainID = ids.GenerateTestID().String()
-	primarySigned := TestValidDestinationBlockchainConfig
-	primarySigned.SubnetID = ids.GenerateTestID().String()
-	primarySigned.BlockchainID = ids.GenerateTestID().String()
-
-	cfg := TestValidConfig
-	cfg.SourceBlockchains = []*SourceBlockchain{&teleporterSource, &zkSource}
-	cfg.DestinationBlockchains = []*DestinationBlockchain{&selfSigned, &primarySigned}
-	require.NoError(t, cfg.Validate())
-
-	// Stands in for initializeWarpConfigs, which reads the Warp configs over RPC.
-	primarySigned.warpConfig = WarpConfig{RequirePrimaryNetworkSigners: true}
-	require.NoError(t, cfg.initializeTrackedSubnets())
-
-	expectedSubnets := set.Of(teleporterSource.GetSubnetID(), selfSigned.GetSubnetID())
-	require.True(t, expectedSubnets.Equals(cfg.GetTrackedSubnets()))
+	require.True(t, (&SourceBlockchain{protocols: []Protocol{zk}}).IsZKOnly())
+	require.False(t, (&SourceBlockchain{protocols: []Protocol{zk, teleporter}}).IsZKOnly())
+	require.False(t, (&SourceBlockchain{protocols: []Protocol{teleporter}}).IsZKOnly())
+	require.False(t, (&SourceBlockchain{}).IsZKOnly())
 }
 
 func TestConfigSanitization(t *testing.T) {

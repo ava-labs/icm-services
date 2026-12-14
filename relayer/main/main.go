@@ -119,18 +119,11 @@ func main() {
 
 	logger.Info("Initializing icm-relayer")
 
-	// Initialize the Warp Config values and trackedSubnets by fetching via RPC
-	// We do this here so that BuildConfig doesn't need to make RPC calls
-	if err = cfg.Initialize(parentCtx); err != nil {
-		logger.Fatal("couldn't initialize config", zap.Error(err))
-		os.Exit(1)
-	}
-
 	logger.Info("Config", cfg.LogSafeField())
 
-	// Initialize all destination clients
+	// Initialize all destination clients. Each one fetches its blockchain's Warp config via RPC.
 	logger.Info("Initializing destination clients")
-	destinationClients, err := vms.CreateDestinationClients(logger, cfg)
+	destinationClients, warpConfigs, err := vms.CreateDestinationClients(logger, cfg)
 	if err != nil {
 		logger.Fatal("Failed to create destination clients", zap.Error(err))
 		os.Exit(1)
@@ -204,13 +197,19 @@ func main() {
 		})
 	}
 
+	trackedSubnets, err := relayer.TrackedSubnets(cfg, warpConfigs)
+	if err != nil {
+		logger.Fatal("Failed to determine tracked subnets", zap.Error(err))
+		os.Exit(1)
+	}
+
 	network, err := peers.NewNetwork(
 		ctx,
 		networkLogger,
 		relayerMetricsRegistry,
 		peerNetworkMetricsRegistry,
 		timeoutManagerMetricsRegistry,
-		cfg.GetTrackedSubnets(),
+		trackedSubnets,
 		manuallyTrackedPeers,
 		cfg,
 		validatorSetCacheSize,
@@ -223,7 +222,7 @@ func main() {
 	// Logged here rather than in NewNetwork, whose logger only emits errors unless log-level is debug.
 	logger.Info("Network starting with NodeID", zap.Stringer("NodeID", network.NodeID()))
 
-	err = relayer.InitializeConnectionsAndCheckStake(ctx, logger, network, cfg)
+	err = relayer.InitializeConnectionsAndCheckStake(ctx, logger, network, cfg, warpConfigs)
 	if err != nil {
 		logger.Fatal("Failed to initialize connections and check stake", zap.Error(err))
 		os.Exit(1)
@@ -281,6 +280,7 @@ func main() {
 		cfg,
 		sourceClients,
 		destinationClients,
+		warpConfigs,
 		signatureAggregator,
 		processMessageSemaphore,
 	)
@@ -295,7 +295,7 @@ func main() {
 		sourceClients,
 	)
 
-	networkHealthFunc := network.GetNetworkHealthFunc(cfg.GetTrackedSubnets().List())
+	networkHealthFunc := network.GetNetworkHealthFunc(trackedSubnets.List())
 
 	// The API endpoints are registered on a dedicated mux, rather than http.DefaultServeMux,
 	// so that they are only reachable on the API port and not on the metrics port.
@@ -503,6 +503,7 @@ func createApplicationRelayers(
 	cfg *config.Config,
 	sourceClients map[ids.ID]*ethclient.Client,
 	destinationClients map[ids.ID]vms.DestinationClient,
+	warpConfigs map[ids.ID]config.WarpConfig,
 	signatureAggregator *aggregator.SignatureAggregator,
 	processMessagesSemaphore chan struct{},
 ) (map[common.Hash]*relayer.ApplicationRelayer, map[ids.ID]uint64, error) {
@@ -531,6 +532,7 @@ func createApplicationRelayers(
 			cfg,
 			currentHeight,
 			destinationClients,
+			warpConfigs,
 			signatureAggregator,
 			processMessagesSemaphore,
 		)
@@ -559,6 +561,7 @@ func createApplicationRelayersForSourceChain(
 	cfg *config.Config,
 	currentHeight uint64,
 	destinationClients map[ids.ID]vms.DestinationClient,
+	warpConfigs map[ids.ID]config.WarpConfig,
 	signatureAggregator *aggregator.SignatureAggregator,
 	processMessageSemaphore chan struct{},
 ) (map[common.Hash]*relayer.ApplicationRelayer, uint64, error) {
@@ -630,6 +633,7 @@ func createApplicationRelayersForSourceChain(
 				sourceBlockchain,
 				checkpointManager,
 				cfg,
+				warpConfigs,
 				signatureAggregator,
 				processMessageSemaphore,
 			)

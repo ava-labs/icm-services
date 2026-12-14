@@ -46,10 +46,11 @@ func NewApplicationRelayer(
 	sourceBlockchain *config.SourceBlockchain,
 	checkpointManager *checkpoint.CheckpointManager,
 	cfg *config.Config,
+	warpConfigs map[ids.ID]config.WarpConfig,
 	signatureAggregator *aggregator.SignatureAggregator,
 	processMessageSemaphore chan struct{},
 ) (*ApplicationRelayer, error) {
-	warpConfig, err := cfg.GetWarpConfig(relayerID.DestinationBlockchainID)
+	warpConfig, err := destinationWarpConfig(warpConfigs, relayerID.DestinationBlockchainID)
 	if err != nil {
 		logger.Error(
 			"Failed to get warp config. Relayer may not be configured to deliver to the destination chain.",

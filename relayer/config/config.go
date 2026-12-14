@@ -4,7 +4,6 @@
 package config
 
 import (
-	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -13,9 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ava-labs/avalanchego/graft/subnet-evm/params"
-	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/warp"
-	_ "github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/registry" // Force-load precompiles to trigger registration
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/utils/set"
@@ -27,7 +23,6 @@ import (
 const (
 	accountPrivateKeyEnvVarName     = "ACCOUNT_PRIVATE_KEY"
 	accountPrivateKeyListEnvVarName = "ACCOUNT_PRIVATE_KEYS_LIST"
-	warpConfigKey                   = "warpConfig"
 	suppliedSubnetsLimit            = 16
 )
 
@@ -82,7 +77,6 @@ type Config struct {
 	// convenience field to fetch a blockchain's subnet ID
 	tlsCert                *tls.Certificate
 	blockchainIDToSubnetID map[ids.ID]ids.ID
-	trackedSubnets         set.Set[ids.ID]
 }
 
 func DisplayUsageText() {
@@ -192,137 +186,9 @@ func (c *Config) GetSubnetID(blockchainID ids.ID) ids.ID {
 	return c.blockchainIDToSubnetID[blockchainID]
 }
 
-// If the numerator in the Warp config is 0, use the default value
-func warpConfigFromSubnetWarpConfig(inputConfig warp.Config) WarpConfig {
-	if inputConfig.QuorumNumerator == 0 {
-		return WarpConfig{
-			QuorumNumerator:              warp.WarpDefaultQuorumNumerator,
-			RequirePrimaryNetworkSigners: inputConfig.RequirePrimaryNetworkSigners,
-		}
-	}
-	return WarpConfig{
-		QuorumNumerator:              inputConfig.QuorumNumerator,
-		RequirePrimaryNetworkSigners: inputConfig.RequirePrimaryNetworkSigners,
-	}
-}
-
-func getWarpConfig(client configRPCClient) (*warp.Config, error) {
-	// Fetch the subnet's chain config
-	chainConfig, err := client.ChainConfig(context.Background())
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch chain config")
-	}
-
-	latestHeader, err := client.LatestHeader(context.Background())
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch latest block")
-	}
-
-	// First, check the list of precompile upgrades to get the most up to date Warp config
-	// We only need to consider the most recent activated Warp config, since the QuorumNumerator is used
-	// at signature verification time on the receiving chain, regardless of the Warp config at the
-	// time of the message's creation
-	var warpConfig *warp.Config
-	for _, precompile := range chainConfig.UpgradeConfig.PrecompileUpgrades {
-		cfg, ok := precompile.Config.(*warp.Config)
-		if !ok {
-			continue
-		}
-
-		// If the upgrade is scheduled in the future, skip it. If it activates during the lifetime of the relayer
-		// it will become unhealthy and restart and pick up the new config on next startup.
-		if cfg.Timestamp() != nil && *cfg.Timestamp() > latestHeader.Time {
-			continue
-		}
-
-		// This is the first non-future config found, so use it for now.
-		if warpConfig == nil {
-			warpConfig = cfg
-			continue
-		}
-		// Do the nil check to avoid a panic if the initial config has no timestamp.
-		if warpConfig.Timestamp() == nil || *cfg.Timestamp() > *warpConfig.Timestamp() {
-			warpConfig = cfg
-		}
-	}
-	if warpConfig != nil {
-		return warpConfig, nil
-	}
-
-	extra := params.GetExtra(&chainConfig.ChainConfig)
-	// If we didn't find the Warp config in the upgrade precompile list, check the genesis config
-	warpConfig, ok := extra.GenesisPrecompiles[warpConfigKey].(*warp.Config)
-	if !ok {
-		return nil, fmt.Errorf("no Warp config found in chain config")
-	}
-	return warpConfig, nil
-}
-
-// Initializes Warp configurations (quorum and self-signing settings) for each destination subnet
-func (c *Config) initializeWarpConfigs(ctx context.Context) error {
-	// Fetch the Warp config values for each destination subnet.
-	for _, destinationSubnet := range c.DestinationBlockchains {
-		err := destinationSubnet.initializeWarpConfigs(ctx)
-		if err != nil {
-			return fmt.Errorf(
-				"failed to initialize Warp config for destination subnet %s: %w",
-				destinationSubnet.SubnetID,
-				err,
-			)
-		}
-	}
-
-	return nil
-}
-
-// Initializes the tracked subnets list. This should only be called after the configuration has been validated and
-// [Config.initializeWarpConfigs] has been called
-func (c *Config) initializeTrackedSubnets() error {
-	for _, sourceBlockchain := range c.SourceBlockchains {
-		// A ZK-only source is not an Avalanche chain and has no validators to track. Tracking its
-		// subnet ID would also fail network health, which covers every tracked subnet.
-		if sourceBlockchain.IsZKOnly() {
-			continue
-		}
-		c.trackedSubnets.Add(sourceBlockchain.GetSubnetID())
-	}
-	for _, destinationBlockchain := range c.DestinationBlockchains {
-		if !destinationBlockchain.warpConfig.RequirePrimaryNetworkSigners {
-			c.trackedSubnets.Add(destinationBlockchain.GetSubnetID())
-		}
-	}
-	return nil
-}
-
-func (c *Config) Initialize(ctx context.Context) error {
-	if err := c.initializeWarpConfigs(ctx); err != nil {
-		return err
-	}
-	return c.initializeTrackedSubnets()
-}
-
 //
 // Top-level config getters
 //
-
-func (c *Config) GetWarpConfig(blockchainID ids.ID) (WarpConfig, error) {
-	for _, s := range c.DestinationBlockchains {
-		if blockchainID == s.GetBlockchainID() {
-			return s.warpConfig, nil
-		}
-	}
-	// Fall back to external EVM delivery destinations, whose Warp config (quorum) comes
-	// from configuration since they cannot be queried for a Warp precompile config.
-	for _, e := range c.ExternalEVMDestinations {
-		if !e.DeliversMessages() {
-			continue
-		}
-		if id, err := e.GetDestinationBlockchainID(); err == nil && id == blockchainID {
-			return e.GetWarpConfig(), nil
-		}
-	}
-	return WarpConfig{}, fmt.Errorf("blockchain %s not configured as a destination", blockchainID)
-}
 
 var _ peers.Config = &Config{}
 
@@ -336,10 +202,6 @@ func (c *Config) GetInfoAPI() *basecfg.APIConfig {
 
 func (c *Config) GetAllowPrivateIPs() bool {
 	return c.AllowPrivateIPs
-}
-
-func (c *Config) GetTrackedSubnets() set.Set[ids.ID] {
-	return c.trackedSubnets
 }
 
 func (c *Config) GetTLSCert() *tls.Certificate {

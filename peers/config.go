@@ -7,8 +7,6 @@ import (
 	"crypto/tls"
 	"time"
 
-	"github.com/ava-labs/avalanchego/ids"
-	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/icm-services/config"
 )
 
@@ -17,7 +15,6 @@ type Config interface {
 	GetInfoAPI() *config.APIConfig
 	GetPChainAPI() *config.APIConfig
 	GetAllowPrivateIPs() bool
-	GetTrackedSubnets() set.Set[ids.ID]
 	GetTLSCert() *tls.Certificate
 	GetMaxPChainLookback() int64
 	GetValidatorRefreshPeriod() time.Duration

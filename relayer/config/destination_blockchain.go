@@ -1,11 +1,9 @@
 package config
 
 import (
-	"context"
 	"errors"
 	"fmt"
 
-	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/warp"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/set"
@@ -44,9 +42,6 @@ type DestinationBlockchain struct {
 	MaxPriorityFeePerGas       uint64            `mapstructure:"max-priority-fee-per-gas" json:"max-priority-fee-per-gas"`
 
 	TxInclusionTimeoutSeconds uint64 `mapstructure:"tx-inclusion-timeout-seconds" json:"tx-inclusion-timeout-seconds"`
-
-	// Fetched from the chain after startup
-	warpConfig WarpConfig
 
 	// convenience fields to access parsed data after initialization
 	subnetID     ids.ID
@@ -145,43 +140,8 @@ func (s *DestinationBlockchain) GetBlockchainID() ids.ID {
 	return s.blockchainID
 }
 
-func (s *DestinationBlockchain) initializeWarpConfigs(ctx context.Context) error {
-	blockchainID, err := ids.FromString(s.BlockchainID)
-	if err != nil {
-		return fmt.Errorf("invalid blockchainID in configuration. error: %w", err)
-	}
-	subnetID, err := ids.FromString(s.SubnetID)
-	if err != nil {
-		return fmt.Errorf("invalid subnetID in configuration. error: %w", err)
-	}
-	// If the destination blockchain is the primary network, use the default quorum
-	// primary network signers here are irrelevant and can be left at default value
-	if subnetID == constants.PrimaryNetworkID {
-		s.warpConfig = WarpConfig{
-			QuorumNumerator: warp.WarpDefaultQuorumNumerator,
-		}
-		return nil
-	}
-
-	client, err := utils.DialWithConfig(
-		ctx,
-		s.RPCEndpoint.BaseURL,
-		s.RPCEndpoint.HTTPHeaders,
-		s.RPCEndpoint.QueryParams,
-	)
-	if err != nil {
-		return fmt.Errorf("failed to dial destination blockchain %s: %w", blockchainID, err)
-	}
-	defer client.Close()
-	subnetWarpConfig, err := getWarpConfig(&rpcClient{c: client})
-	if err != nil {
-		return fmt.Errorf("failed to fetch warp config for blockchain %s: %w", blockchainID, err)
-	}
-	s.warpConfig = warpConfigFromSubnetWarpConfig(*subnetWarpConfig)
-	return nil
-}
-
-// Warp Configuration, fetched from the chain config
+// WarpConfig is the Warp configuration that applies to messages delivered to a destination: read
+// from the chain for an Avalanche blockchain, configured for an external EVM destination.
 type WarpConfig struct {
 	QuorumNumerator              uint64
 	RequirePrimaryNetworkSigners bool

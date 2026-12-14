@@ -5,6 +5,7 @@ package evm
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"net/http"
@@ -15,6 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ava-labs/avalanchego/graft/subnet-evm/params"
+	"github.com/ava-labs/avalanchego/graft/subnet-evm/params/extras"
+	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/warp"
 	"github.com/ava-labs/avalanchego/utils/logging"
 	avalancheWarp "github.com/ava-labs/avalanchego/vms/platformvm/warp"
 	basecfg "github.com/ava-labs/icm-services/config"
@@ -487,12 +491,19 @@ func (r *recordedRequests) requireForwarded(t *testing.T, queryParams, httpHeade
 	}
 }
 
+// recordingServerWarpConfig is the Warp config in the chain config that the test server of
+// newRecordingDestinationClient serves.
+var recordingServerWarpConfig = config.WarpConfig{
+	QuorumNumerator:              80,
+	RequirePrimaryNetworkSigners: true,
+}
+
 // newRecordingDestinationClient creates a destination client whose RPC endpoint
 // is a test server that records every request it receives, and that is
 // configured with the given query parameters and HTTP headers.
 //
-// Creating the client already sends requests (the chain ID and nonce lookups),
-// so the returned recorder is not empty.
+// Creating the client already sends requests (the chain ID, Warp config and nonce
+// lookups), so the returned recorder is not empty.
 func newRecordingDestinationClient(
 	t *testing.T,
 	queryParams map[string]string,
@@ -500,15 +511,48 @@ func newRecordingDestinationClient(
 ) (*destinationClient, *recordedRequests) {
 	t.Helper()
 
+	// What the client reads the Warp config from when it is created: the chain config and the
+	// latest header.
+	chainConfigJSON, err := json.Marshal(params.ChainConfigWithUpgradesJSON{
+		ChainConfig: *params.WithExtra(
+			&params.ChainConfig{},
+			&extras.ChainConfig{
+				GenesisPrecompiles: extras.Precompiles{
+					warpConfigKey: &warp.Config{
+						QuorumNumerator:              recordingServerWarpConfig.QuorumNumerator,
+						RequirePrimaryNetworkSigners: recordingServerWarpConfig.RequirePrimaryNetworkSigners,
+					},
+				},
+			},
+		),
+	})
+	require.NoError(t, err)
+	headerJSON, err := json.Marshal(types.NewBlock(&types.Header{Time: 1}, nil, nil, nil, nil).Header())
+	require.NoError(t, err)
+
 	recorded := &recordedRequests{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		recorded.record(r)
 
-		// A hex quantity is a valid JSON-RPC result for every call these tests
-		// make: the chain ID, nonce, block number and gas price lookups.
+		var request struct {
+			Method string `json:"method"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		// A hex quantity is a valid JSON-RPC result for every other call these
+		// tests make: the chain ID, nonce, block number and gas price lookups.
+		result := []byte(`"0x1"`)
+		switch request.Method {
+		case "eth_getChainConfig":
+			result = chainConfigJSON
+		case "eth_getBlockByNumber":
+			result = headerJSON
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"0x1"}`))
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":1,"result":%s}`, result)
 	}))
 	t.Cleanup(server.Close)
 
@@ -527,6 +571,12 @@ func newRecordingDestinationClient(
 	require.NoError(t, err)
 
 	return client, recorded
+}
+
+// The destination client reads its blockchain's Warp config from the chain when it is created.
+func TestNewDestinationClientFetchesWarpConfig(t *testing.T) {
+	client, _ := newRecordingDestinationClient(t, nil, nil)
+	require.Equal(t, recordingServerWarpConfig, client.WarpConfig())
 }
 
 // TestDestinationClient_QueryParamsForwarding verifies that query parameters are forwarded correctly
