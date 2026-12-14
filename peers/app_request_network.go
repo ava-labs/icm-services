@@ -203,7 +203,9 @@ func NewNetwork(
 	}
 
 	go logger.RecoverAndPanic(func() {
-		testNetwork.Dispatch()
+		if err := testNetwork.Dispatch(); err != nil {
+			logger.Error("Network dispatch stopped with an error", zap.Error(err))
+		}
 	})
 	lruSubnets := linked.NewHashmapWithSize[ids.ID, interface{}](maxNumSubnets)
 	for _, subnetID := range trackedSubnets.List() {
@@ -269,7 +271,13 @@ func (n *AppRequestNetwork) trackSubnet(subnetID ids.ID) bool {
 func (n *AppRequestNetwork) TrackSubnet(ctx context.Context, subnetID ids.ID) {
 	// Track the subnet. Update the validator set if we weren't already tracking it.
 	if !n.trackSubnet(subnetID) {
-		n.validatorManager.UpdateTrackedValidatorSet(ctx, subnetID)
+		// The subnet stays tracked if this fails, so the next periodic refresh loads its validators.
+		if err := n.validatorManager.UpdateTrackedValidatorSet(ctx, subnetID); err != nil {
+			n.logger.Warn("Failed to update validators of newly tracked subnet",
+				zap.Stringer("subnetID", subnetID),
+				zap.Error(err),
+			)
+		}
 	}
 }
 
