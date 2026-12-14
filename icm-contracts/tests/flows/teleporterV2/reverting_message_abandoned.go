@@ -10,10 +10,10 @@ import (
 
 	"github.com/ava-labs/avalanchego/utils/logging"
 	warpadapter "github.com/ava-labs/icm-services/abi-bindings/go/teleporterV2/WarpAdapter"
-	"github.com/ava-labs/icm-services/database"
 	localnetwork "github.com/ava-labs/icm-services/icm-contracts/tests/network"
 	testinfo "github.com/ava-labs/icm-services/icm-contracts/tests/test-info"
 	"github.com/ava-labs/icm-services/icm-contracts/tests/utils"
+	"github.com/ava-labs/icm-services/relayer/database"
 	"github.com/ava-labs/libevm/accounts/abi/bind"
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/crypto"
@@ -68,11 +68,8 @@ func RevertingMessageAbandoned(
 	relayerConfigPath := utils.WriteRelayerConfig(log, relayerConfig, utils.DefaultRelayerCfgFname)
 
 	log.Info("Starting the relayer")
-	relayerCleanup, readyChan := utils.RunRelayerExecutable(ctx, log, relayerConfigPath, relayerConfig)
+	relayerCleanup := utils.StartRelayer(ctx, log, relayerConfigPath, relayerConfig)
 	defer relayerCleanup()
-	startupCtx, startupCancel := context.WithTimeout(ctx, 60*time.Second)
-	defer startupCancel()
-	utils.WaitForChannelClose(startupCtx, readyChan)
 
 	log.Info("Relaying an ordinary message from L1 A to L1 B")
 	utils.RelayBasicMessageV2(ctx, log, teleporter, l1AInfo, l1BInfo, fundedKey, fundedAddress)
@@ -139,11 +136,8 @@ func RevertingMessageAbandoned(
 	relayerCleanup()
 	relayerConfig.ProcessMissedBlocks = true
 	relayerConfigPath = utils.WriteRelayerConfig(log, relayerConfig, utils.DefaultRelayerCfgFname)
-	relayerCleanup, readyChan = utils.RunRelayerExecutable(ctx, log, relayerConfigPath, relayerConfig)
+	relayerCleanup = utils.StartRelayer(ctx, log, relayerConfigPath, relayerConfig)
 	defer relayerCleanup()
-	startupCtx, startupCancel = context.WithTimeout(ctx, 60*time.Second)
-	defer startupCancel()
-	utils.WaitForChannelClose(startupCtx, readyChan)
 
 	Consistently(func() (float64, error) {
 		return utils.RevertingDeliveryCount(ctx, relayerConfig.MetricsPort)

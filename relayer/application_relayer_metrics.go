@@ -4,8 +4,8 @@
 package relayer
 
 import (
-	"github.com/ava-labs/icm-services/database"
-	"github.com/ava-labs/icm-services/messages"
+	"github.com/ava-labs/icm-services/relayer/database"
+	"github.com/ava-labs/icm-services/relayer/messages"
 	"github.com/prometheus/client_golang/prometheus"
 )
 

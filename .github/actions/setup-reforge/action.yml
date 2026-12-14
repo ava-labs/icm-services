@@ -4,12 +4,14 @@ description: Cache and build the reforge binary from icm-macros
 runs:
   using: composite
   steps:
+    # The key covers everything that decides the binary, including the build script, so a
+    # change to how reforge is built does not keep restoring a binary built the old way.
     - name: Cache reforge binary
       id: cache-reforge
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.local/bin/reforge
-        key: ${{ runner.os }}-reforge-${{ hashFiles('icm-macros/Cargo.lock', 'icm-macros/Cargo.toml', 'icm-macros/rust-toolchain.toml', 'icm-macros/src/**') }}
+        key: ${{ runner.os }}-reforge-${{ hashFiles('scripts/build_reforge.sh', 'tools/icm-macros/Cargo.lock', 'tools/icm-macros/Cargo.toml', 'tools/icm-macros/rust-toolchain.toml', 'tools/icm-macros/src/**') }}
 
     - name: Cache Cargo (icm-macros)
       if: steps.cache-reforge.outputs.cache-hit != 'true'
@@ -18,8 +20,8 @@ runs:
         path: |
           ~/.cargo/registry
           ~/.cargo/git
-          icm-macros/target
-        key: ${{ runner.os }}-cargo-${{ hashFiles('icm-macros/Cargo.lock', 'icm-macros/Cargo.toml', 'icm-macros/rust-toolchain.toml', 'icm-macros/src/**') }}
+          tools/icm-macros/target
+        key: ${{ runner.os }}-cargo-${{ hashFiles('tools/icm-macros/Cargo.lock', 'tools/icm-macros/Cargo.toml', 'tools/icm-macros/rust-toolchain.toml', 'tools/icm-macros/src/**') }}
         restore-keys: ${{ runner.os }}-cargo-
 
     - name: Build reforge

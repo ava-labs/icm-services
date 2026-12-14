@@ -120,9 +120,6 @@ func NativeTokenStakingManager(ctx context.Context, network *localnetwork.LocalA
 			delegatorStake,
 		)
 		Expect(err).Should(BeNil())
-		newValidatorWeight := nodes[0].Weight + delegatorWeight
-
-		nonce := uint64(1)
 
 		receipt := utils.InitiateNativeDelegatorRegistration(
 			ctx,
@@ -132,124 +129,40 @@ func NativeTokenStakingManager(ctx context.Context, network *localnetwork.LocalA
 			delegatorStake,
 			nativeStakingManager,
 		)
-		initRegistrationEvent, err := utils.GetEventFromLogs(
-			receipt.Logs,
-			nativeStakingManager.ParseInitiatedDelegatorRegistration,
-		)
-		Expect(err).Should(BeNil())
-		delegationID = initRegistrationEvent.DelegationID
-
-		// Gather subnet-evm Warp signatures for the L1ValidatorWeightMessage & relay to the P-Chain
-		signedWarpMessage := utils.ConstructSignedWarpMessage(
+		delegationID = utils.CompleteDelegatorRegistrationOnPChain(
 			ctx,
-			receipt,
+			signatureAggregator,
+			fundedKey,
 			l1AInfo,
 			pChainInfo,
-			nil,
-			signatureAggregator,
-		)
-
-		// Issue a tx to update the validator's weight on the P-Chain
-		network.GetPChainWallet().IssueSetL1ValidatorWeightTx(signedWarpMessage.Bytes())
-		utils.WaitForL1ToSeePChainHeight(ctx, pChainInfo, l1AInfo)
-		utils.AdvanceProposerVM(ctx, l1AInfo, fundedKey, 5)
-
-		// Construct a L1ValidatorWeightMessage Warp message from the P-Chain
-		registrationSignedMessage := utils.ConstructL1ValidatorWeightMessage(
+			stakingManagerProxy.Address,
 			validationID,
-			nonce,
-			newValidatorWeight,
-			l1AInfo,
-			pChainInfo,
-			signatureAggregator,
+			receipt,
+			1,
+			nodes[0].Weight+delegatorWeight,
+			network.GetPChainWallet(),
 			network.GetNetworkID(),
 		)
-
-		// Deliver the Warp message to the L1
-		receipt = utils.CompleteDelegatorRegistration(
-			ctx,
-			fundedKey,
-			delegationID,
-			l1AInfo,
-			stakingManagerProxy.Address,
-			registrationSignedMessage,
-		)
-		// Check that the validator is registered in the staking contract
-		registrationEvent, err := utils.GetEventFromLogs(
-			receipt.Logs,
-			nativeStakingManager.ParseCompletedDelegatorRegistration,
-		)
-		Expect(err).Should(BeNil())
-		Expect(registrationEvent.ValidationID[:]).Should(Equal(validationID[:]))
-		Expect(registrationEvent.DelegationID[:]).Should(Equal(delegationID[:]))
 	}
 	//
 	// Delist the delegator
 	//
 	{
 		log.Info("Delisting delegator")
-		nonce := uint64(2)
-		receipt := utils.InitiateDelegatorRemoval(
+		utils.InitiateAndCompleteDelegatorRemoval(
 			ctx,
+			signatureAggregator,
 			fundedKey,
 			l1AInfo,
+			pChainInfo,
 			stakingManagerProxy.Address,
-			delegationID,
-		)
-		delegatorRemovalEvent, err := utils.GetEventFromLogs(
-			receipt.Logs,
-			nativeStakingManager.ParseInitiatedDelegatorRemoval,
-		)
-		Expect(err).Should(BeNil())
-		Expect(delegatorRemovalEvent.ValidationID[:]).Should(Equal(validationID[:]))
-		Expect(delegatorRemovalEvent.DelegationID[:]).Should(Equal(delegationID[:]))
-
-		// Gather subnet-evm Warp signatures for the SetL1ValidatorWeightMessage & relay to the P-Chain
-		// (Sending to the P-Chain will be skipped for now)
-		signedWarpMessage := utils.ConstructSignedWarpMessage(
-			ctx,
-			receipt,
-			l1AInfo,
-			pChainInfo,
-			nil,
-			signatureAggregator,
-		)
-		Expect(err).Should(BeNil())
-
-		// Issue a tx to update the validator's weight on the P-Chain
-		network.GetPChainWallet().IssueSetL1ValidatorWeightTx(signedWarpMessage.Bytes())
-		utils.WaitForL1ToSeePChainHeight(ctx, pChainInfo, l1AInfo)
-		utils.AdvanceProposerVM(ctx, l1AInfo, fundedKey, 5)
-
-		// Construct a L1ValidatorWeightMessage Warp message from the P-Chain
-		signedMessage := utils.ConstructL1ValidatorWeightMessage(
 			validationID,
-			nonce,
+			delegationID,
+			2,
 			nodes[0].Weight,
-			l1AInfo,
-			pChainInfo,
-			signatureAggregator,
+			network.GetPChainWallet(),
 			network.GetNetworkID(),
 		)
-
-		// Deliver the Warp message to the L1
-		receipt = utils.CompleteDelegatorRemoval(
-			ctx,
-			fundedKey,
-			delegationID,
-			l1AInfo,
-			stakingManagerProxy.Address,
-			signedMessage,
-		)
-
-		// Check that the delegator has been delisted from the staking contract
-		registrationEvent, err := utils.GetEventFromLogs(
-			receipt.Logs,
-			nativeStakingManager.ParseCompletedDelegatorRemoval,
-		)
-		Expect(err).Should(BeNil())
-		Expect(registrationEvent.ValidationID[:]).Should(Equal(validationID[:]))
-		Expect(registrationEvent.DelegationID[:]).Should(Equal(delegationID[:]))
 	}
 
 	//

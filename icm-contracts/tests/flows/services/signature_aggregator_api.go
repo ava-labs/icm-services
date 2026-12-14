@@ -4,12 +4,9 @@
 package tests
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"time"
 
@@ -62,20 +59,13 @@ func SignatureAggregatorAPI(
 	log.Info("Starting the signature aggregator",
 		zap.String("configPath", signatureAggregatorConfigPath),
 	)
-	signatureAggregatorCancel, readyChan := utils.RunSignatureAggregatorExecutable(
+	signatureAggregatorCancel := utils.StartSignatureAggregator(
 		ctx,
 		log,
 		signatureAggregatorConfigPath,
 		signatureAggregatorConfig,
 	)
 	defer signatureAggregatorCancel()
-
-	// Wait for signature-aggregator to start up. The health check waits for connections to a
-	// quorum of both the primary network and l1B validators, so allow it more time.
-	log.Info("Waiting for the signature aggregator to start up")
-	startupCtx, startupCancel := context.WithTimeout(ctx, 60*time.Second)
-	defer startupCancel()
-	utils.WaitForChannelClose(startupCtx, readyChan)
 
 	// End setup step
 	// Begin Test Case 1
@@ -90,7 +80,7 @@ func SignatureAggregatorAPI(
 		fundedKey,
 		fundedAddress,
 	)
-	warpMessage := getWarpMessageFromLog(ctx, log, receipt, l1AInfo)
+	warpMessage := utils.ExtractWarpMessageFromLog(ctx, receipt, l1AInfo.EthClient)
 
 	reqBody := api.AggregateSignatureRequest{
 		Message: "0x" + hex.EncodeToString(warpMessage.Bytes()),
@@ -103,32 +93,7 @@ func SignatureAggregatorAPI(
 	requestURL := fmt.Sprintf("http://localhost:%d%s", signatureAggregatorConfig.APIPort, api.APIPath)
 
 	var sendRequestToAPI = func() {
-		b, err := json.Marshal(reqBody)
-		Expect(err).Should(BeNil())
-		bodyReader := bytes.NewReader(b)
-
-		req, err := http.NewRequest(http.MethodPost, requestURL, bodyReader)
-		Expect(err).Should(BeNil())
-		req.Header.Set("Content-Type", "application/json")
-
-		res, err := client.Do(req)
-		Expect(err).Should(BeNil())
-		Expect(res.Status).Should(Equal("200 OK"))
-		Expect(res.Header.Get("Content-Type")).Should(Equal("application/json"))
-
-		defer res.Body.Close()
-		body, err := io.ReadAll(res.Body)
-		Expect(err).Should(BeNil())
-
-		var response api.AggregateSignatureResponse
-		err = json.Unmarshal(body, &response)
-		Expect(err).Should(BeNil())
-
-		decodedMessage, err := hex.DecodeString(response.SignedMessage)
-		Expect(err).Should(BeNil())
-
-		signedMessage, err := avalancheWarp.ParseMessage(decodedMessage)
-		Expect(err).Should(BeNil())
+		signedMessage := parseAggregateSignatureResponse(utils.PostJSON(&client, requestURL, reqBody))
 		Expect(signedMessage.ID()).Should(Equal(warpMessage.ID()))
 	}
 
@@ -145,10 +110,23 @@ func SignatureAggregatorAPI(
 		fundedKey,
 		fundedAddress,
 	)
-	warpMessage = getWarpMessageFromLog(ctx, log, receipt, l1BInfo)
+	warpMessage = utils.ExtractWarpMessageFromLog(ctx, receipt, l1BInfo.EthClient)
 
 	reqBody = api.AggregateSignatureRequest{
 		Message: "0x" + hex.EncodeToString(warpMessage.Bytes()),
 	}
 	sendRequestToAPI()
+}
+
+// parseAggregateSignatureResponse checks that the signature aggregator answered [res] with a
+// signed Warp message, and returns that message.
+func parseAggregateSignatureResponse(res *http.Response) *avalancheWarp.Message {
+	response := utils.DecodeJSONResponse[api.AggregateSignatureResponse](res)
+	Expect(res.Header.Get("Content-Type")).Should(Equal("application/json"))
+
+	decodedMessage, err := hex.DecodeString(response.SignedMessage)
+	Expect(err).Should(BeNil())
+	signedMessage, err := avalancheWarp.ParseMessage(decodedMessage)
+	Expect(err).Should(BeNil())
+	return signedMessage
 }

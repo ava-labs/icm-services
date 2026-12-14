@@ -22,7 +22,7 @@ fi
 # stack on the legacy pipeline, so compile everything via IR.
 failed=0
 shopt -s nullglob
-for file in "$REPO_PATH"/icm-macros/testing/*/expected/*.sol; do
+for file in "$REPO_PATH"/tools/icm-macros/testing/*/expected/*.sol; do
     if output=$(solc --via-ir --bin "$file" 2>&1); then
         echo "ok      ${file#"$REPO_PATH"/}"
     else

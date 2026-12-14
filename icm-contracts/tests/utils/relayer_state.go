@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/ava-labs/avalanchego/utils/logging"
-	"github.com/ava-labs/icm-services/database"
-	"github.com/ava-labs/icm-services/messages"
 	"github.com/ava-labs/icm-services/metrics"
 	relayercfg "github.com/ava-labs/icm-services/relayer/config"
+	"github.com/ava-labs/icm-services/relayer/database"
+	"github.com/ava-labs/icm-services/relayer/messages"
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/ethclient"
 	. "github.com/onsi/gomega"

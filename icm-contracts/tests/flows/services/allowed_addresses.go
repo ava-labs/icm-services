@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"github.com/ava-labs/avalanchego/utils/logging"
-	"github.com/ava-labs/icm-services/database"
 	"github.com/ava-labs/icm-services/icm-contracts/tests/network"
 	testinfo "github.com/ava-labs/icm-services/icm-contracts/tests/test-info"
 	"github.com/ava-labs/icm-services/icm-contracts/tests/utils"
 	"github.com/ava-labs/icm-services/relayer/config"
+	"github.com/ava-labs/icm-services/relayer/database"
 	"github.com/ava-labs/libevm/accounts/abi/bind"
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/crypto"
@@ -180,19 +180,8 @@ func AllowedAddresses(
 
 	// Test Relayer 1
 	log.Info("Testing Relayer 1: All sources -> All destinations")
-	relayerCleanup, readyChan := utils.RunRelayerExecutable(
-		ctx,
-		log,
-		relayerConfigPath1,
-		relayerConfig1,
-	)
+	relayerCleanup := utils.StartRelayer(ctx, log, relayerConfigPath1, relayerConfig1)
 	defer relayerCleanup()
-
-	// Wait for relayer to start up
-	log.Info("Waiting for the relayer to start up")
-	startupCtx, startupCancel := context.WithTimeout(ctx, 15*time.Second)
-	defer startupCancel()
-	utils.WaitForChannelClose(startupCtx, readyChan)
 
 	// Allowed by Relayer 1
 	utils.RelayBasicMessage(
@@ -212,19 +201,8 @@ func AllowedAddresses(
 
 	// Test Relayer 2
 	log.Info("Testing Relayer 2: Specific source -> All destinations")
-	relayerCleanup, readyChan = utils.RunRelayerExecutable(
-		ctx,
-		log,
-		relayerConfigPath2,
-		relayerConfig2,
-	)
+	relayerCleanup = utils.StartRelayer(ctx, log, relayerConfigPath2, relayerConfig2)
 	defer relayerCleanup()
-
-	// Wait for relayer to start up
-	log.Info("Waiting for the relayer to start up")
-	startupCtx, startupCancel = context.WithTimeout(ctx, 15*time.Second)
-	defer startupCancel()
-	utils.WaitForChannelClose(startupCtx, readyChan)
 
 	// Disallowed by Relayer 2
 	_, _, id := utils.SendBasicTeleporterMessage(
@@ -262,19 +240,8 @@ func AllowedAddresses(
 
 	// Test Relayer 3
 	log.Info("Testing Relayer 3: All sources -> Specific destination")
-	relayerCleanup, readyChan = utils.RunRelayerExecutable(
-		ctx,
-		log,
-		relayerConfigPath3,
-		relayerConfig3,
-	)
+	relayerCleanup = utils.StartRelayer(ctx, log, relayerConfigPath3, relayerConfig3)
 	defer relayerCleanup()
-
-	// Wait for relayer to start up
-	log.Info("Waiting for the relayer to start up")
-	startupCtx, startupCancel = context.WithTimeout(ctx, 15*time.Second)
-	defer startupCancel()
-	utils.WaitForChannelClose(startupCtx, readyChan)
 
 	// Disallowed by Relayer 3
 	_, _, id = utils.SendBasicTeleporterMessage(
@@ -312,18 +279,8 @@ func AllowedAddresses(
 
 	// Test Relayer 4
 	log.Info("Testing Relayer 4: Specific source -> Specific destination")
-	relayerCleanup, readyChan = utils.RunRelayerExecutable(
-		ctx,
-		log,
-		relayerConfigPath4,
-		relayerConfig4,
-	)
+	relayerCleanup = utils.StartRelayer(ctx, log, relayerConfigPath4, relayerConfig4)
 	defer relayerCleanup()
-
-	// Wait for relayer to start up
-	startupCtx, startupCancel = context.WithTimeout(ctx, 15*time.Second)
-	defer startupCancel()
-	utils.WaitForChannelClose(startupCtx, readyChan)
 
 	// Disallowed by Relayer 4
 	_, _, id = utils.SendBasicTeleporterMessage(

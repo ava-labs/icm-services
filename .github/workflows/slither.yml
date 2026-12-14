@@ -35,17 +35,8 @@ jobs:
         run: |
           pip install --require-hashes --no-deps -r .github/requirements/slither.txt
 
-      # Foundry is pinned in scripts/install_foundry.sh, so the key changes with the pin.
-      - name: Cache Foundry
-        id: foundry-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.foundry
-          key: foundry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install_foundry.sh') }}
-
-      - name: Install Foundry
-        if: steps.foundry-cache.outputs.cache-hit != 'true'
-        run: ./scripts/install_foundry.sh
+      - name: Setup Foundry
+        uses: ./.github/actions/setup-foundry
 
       - name: Apply expanded macros
         run: |
@@ -70,6 +61,6 @@ jobs:
           slither ./ --foundry-ignore-compile --fail-none --sarif ./results.sarif
 
       - name: Upload SARIF file
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: results.sarif

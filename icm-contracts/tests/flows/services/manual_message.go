@@ -4,9 +4,7 @@
 package tests
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"math/big"
 	"net/http"
@@ -16,8 +14,8 @@ import (
 	"github.com/ava-labs/icm-services/icm-contracts/tests/network"
 	testinfo "github.com/ava-labs/icm-services/icm-contracts/tests/test-info"
 	"github.com/ava-labs/icm-services/icm-contracts/tests/utils"
-	offchainregistry "github.com/ava-labs/icm-services/messages/off-chain-registry"
 	"github.com/ava-labs/icm-services/relayer/api"
+	offchainregistry "github.com/ava-labs/icm-services/relayer/messages/off-chain-registry"
 	"github.com/ava-labs/libevm/accounts/abi/bind"
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/crypto"
@@ -122,19 +120,8 @@ func ManualMessage(
 	)
 
 	log.Info("Starting the relayer")
-	relayerCleanup, readyChan := utils.RunRelayerExecutable(
-		ctx,
-		log,
-		relayerConfigPath,
-		relayerConfig,
-	)
+	relayerCleanup := utils.StartRelayer(ctx, log, relayerConfigPath, relayerConfig)
 	defer relayerCleanup()
-
-	// Wait for relayer to startup.
-	log.Info("Waiting for the relayer to start up")
-	startupCtx, startupCancel := context.WithTimeout(ctx, 15*time.Second)
-	defer startupCancel()
-	utils.WaitForChannelClose(startupCtx, readyChan)
 
 	reqBody := api.ManualWarpMessageRequest{
 		UnsignedMessageBytes: unsignedMessage.Bytes(),
@@ -149,16 +136,7 @@ func ManualMessage(
 
 	// Send request to API
 	{
-		b, err := json.Marshal(reqBody)
-		Expect(err).Should(BeNil())
-		bodyReader := bytes.NewReader(b)
-
-		req, err := http.NewRequest(http.MethodPost, requestURL, bodyReader)
-		Expect(err).Should(BeNil())
-		req.Header.Set("Content-Type", "application/json")
-
-		res, err := client.Do(req)
-		Expect(err).Should(BeNil())
+		res := utils.PostJSON(&client, requestURL, reqBody)
 		Expect(res.Status).Should(Equal("200 OK"))
 
 		// Wait for all nodes to see new transaction

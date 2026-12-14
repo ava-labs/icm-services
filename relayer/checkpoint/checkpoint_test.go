@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/ava-labs/avalanchego/utils/logging"
-	"github.com/ava-labs/icm-services/database"
-	mock_database "github.com/ava-labs/icm-services/database/mocks"
+	"github.com/ava-labs/icm-services/relayer/database"
+	mock_database "github.com/ava-labs/icm-services/relayer/database/mocks"
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/crypto"
 	"github.com/prometheus/client_golang/prometheus"

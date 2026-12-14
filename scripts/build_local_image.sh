@@ -15,8 +15,7 @@ BASE_PATH=$(
 # repository root.
 cd "$BASE_PATH"
 
-# Load the constants. This sets RELAYER_PATH to the relayer directory, where the Dockerfile is,
-# and relayer_path to the location of the built binary.
+# Load the constants. This sets relayer_dockerhub_repo and current_branch.
 source "$BASE_PATH"/scripts/constants.sh
 
 # WARNING: this will use the most recent commit even if there are un-committed changes present
@@ -38,7 +37,7 @@ fi
 # aggregator binary) is not sent to the Docker daemon.
 build_context=$(mktemp -d)
 trap 'rm -rf "$build_context"' EXIT
-cp "$relayer_path" "$build_context/icm-relayer"
+cp "$BASE_PATH"/build/icm-relayer "$build_context/icm-relayer"
 
 echo "Building Docker Image with tags: ${image_tags[*]}"
-docker build "${image_tags[@]}" -f "$RELAYER_PATH/Dockerfile" "$build_context"
+docker build "${image_tags[@]}" -f "$BASE_PATH"/relayer/Dockerfile "$build_context"
