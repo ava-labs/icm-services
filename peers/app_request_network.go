@@ -267,6 +267,12 @@ func (n *AppRequestNetwork) trackSubnet(subnetID ids.ID) bool {
 // TrackSubnet adds the subnet to the list of tracked subnets
 // and initiates the connections to the subnet's validators asynchronously
 func (n *AppRequestNetwork) TrackSubnet(ctx context.Context, subnetID ids.ID) {
+	// The Primary Network is always tracked (see getAllSubnets), and callers do pass it: the
+	// signature aggregator tracks the signing subnet of every message. It must not take one of
+	// the maxNumSubnets slots, where it could evict a subnet that needs one.
+	if subnetID == constants.PrimaryNetworkID {
+		return
+	}
 	// Track the subnet. Update the validator set if we weren't already tracking it.
 	if !n.trackSubnet(subnetID) {
 		n.validatorManager.UpdateTrackedValidatorSet(ctx, subnetID)

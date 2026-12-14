@@ -10,6 +10,7 @@ import (
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/network/peer"
 	snowVdrs "github.com/ava-labs/avalanchego/snow/validators"
+	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls/signer/localsigner"
 	"github.com/ava-labs/avalanchego/utils/linked"
@@ -200,6 +201,13 @@ func TestTrackSubnets(t *testing.T) {
 	}
 	require.Zero(t, arNetwork.trackedSubnets.Len())
 	require.Zero(t, arNetwork.lruSubnets.Len())
+
+	// The Primary Network is always tracked (see getAllSubnets): tracking it explicitly takes no
+	// slot and, as no call is expected yet, fetches no validators.
+	arNetwork.TrackSubnet(t.Context(), constants.PrimaryNetworkID)
+	require.Zero(t, arNetwork.lruSubnets.Len())
+	require.Equal(t, []ids.ID{constants.PrimaryNetworkID}, arNetwork.getAllSubnets())
+
 	mockValidatorClient.EXPECT().GetProposedValidators(
 		gomock.Any(), gomock.Any(),
 	).Return(snowVdrs.WarpSet{}, nil).AnyTimes()
