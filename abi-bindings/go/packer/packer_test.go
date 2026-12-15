@@ -190,7 +190,9 @@ func randomizeField(field reflect.Value) error {
 			}
 		}
 	case reflect.Struct:
-		randomizeStruct(field.Addr().Interface())
+		if _, err := randomizeStruct(field.Addr().Interface()); err != nil {
+			return fmt.Errorf("Error randomizing struct: %v", err)
+		}
 	case reflect.Array:
 		elemType := fieldType.Elem()
 		// arrays other than byte arrays get converted to slices by abigen

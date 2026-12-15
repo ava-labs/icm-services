@@ -106,13 +106,6 @@ else
 
     echo "checking out ${AVALANCHEGO_VERSION}"
 
-    set +e
-    # try to checkout the branch
-    git checkout origin/${AVALANCHEGO_VERSION} > /dev/null 2>&1
-    CHECKOUT_STATUS=$?
-    set -e
-
-    # if it's not a branch, try to checkout the commit 
     # Try to checkout the branch. If it fails, try the commit.
     if ! git checkout "origin/${AVALANCHEGO_VERSION}" > /dev/null 2>&1; then
       if ! git checkout "${AVALANCHEGO_VERSION}" > /dev/null 2>&1; then

@@ -107,7 +107,6 @@ func ERC20TokenHomeNativeTokenRemote(
 
 	// Generate new recipient to receive transferred tokens
 	recipientKey, err := crypto.GenerateKey()
-	recipientKey.ECDH()
 	Expect(err).Should(BeNil())
 	recipientAddress := crypto.PubkeyToAddress(recipientKey.PublicKey)
 
