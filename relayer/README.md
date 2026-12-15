@@ -293,6 +293,10 @@ An `APIConfig` describes how to reach an API. It is used for the two API nodes a
 
   - The block height at which to back-process transactions from the source blockchain. If the database already contains a later block height for the source blockchain, then that will be used instead. If zero or left unset, and the database does not contain a block height for the source blockchain, the relayer starts from the chain head. Will only be used if `process-missed-blocks` is set to `true`.
 
+  `"max-blocks-per-request": unsigned integer`
+
+  - The maximum number of blocks the relayer requests in a single `eth_getLogs` call to `rpc-endpoint` while catching up on blocks it has not processed yet: after a restart, after a WebSocket reconnect, and after any hour without new messages. Set it at or below the block range limit of that endpoint: the endpoint rejects larger ranges, and the relayer exits. Defaults to `200` when zero or left unset. Must be at most `10000`.
+
   `"allowed-origin-sender-addresses": []string`
 
   - List of addresses on this source blockchain to relay Warp messages from. The sending address is defined by the message protocol. For example, it could be defined as the EOA that initiates the transaction, or the address that calls the message protocol contract. If empty, then all addresses are allowed. The zero address is not allowed.

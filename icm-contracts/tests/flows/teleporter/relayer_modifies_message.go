@@ -180,5 +180,5 @@ func alterTeleporterMessage(signedMessage *avalancheWarp.Message) {
 
 	signedMessage.UnsignedMessage.Payload = payload.Bytes()
 
-	signedMessage.Initialize()
+	Expect(signedMessage.Initialize()).Should(BeNil())
 }
