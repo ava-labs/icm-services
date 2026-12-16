@@ -7,17 +7,14 @@ pragma solidity 0.8.30;
 
 import {ERC20TokenTransferrerTest} from "./ERC20TokenTransferrerTests.t.sol";
 import {TokenHomeTest} from "./TokenHomeTests.t.sol";
-import {IERC20SendAndCallReceiver} from "../interfaces/IERC20SendAndCallReceiver.sol";
 import {SendTokensInput} from "../interfaces/ITokenTransferrer.sol";
 import {ERC20TokenHomeUpgradeable} from "../TokenHome/ERC20TokenHomeUpgradeable.sol";
 import {ERC20TokenHome} from "../TokenHome/ERC20TokenHome.sol";
 import {IERC20} from "@openzeppelin/contracts@5.1.0/token/ERC20/IERC20.sol";
 import {ExampleERC20} from "@mocks/ExampleERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts@5.1.0/token/ERC20/utils/SafeERC20.sol";
-import {TeleporterMessageInput, TeleporterFeeInfo} from "@teleporter/ITeleporterMessenger.sol";
 import {TokenScalingUtils} from "@utilities/TokenScalingUtils.sol";
 import {RemoteTokenTransferrerSettings} from "../TokenHome/interfaces/ITokenHome.sol";
-import {Ownable} from "@openzeppelin/contracts@5.1.0/access/Ownable.sol";
 import {ICMInitializable} from "@utilities/ICMInitializable.sol";
 import {Initializable} from "@openzeppelin/contracts@5.1.0/proxy/utils/Initializable.sol";
 
@@ -28,7 +25,7 @@ contract ERC20TokenHomeTest is ERC20TokenTransferrerTest, TokenHomeTest {
     IERC20 public mockERC20;
 
     function setUp() public override {
-        TokenHomeTest.setUp();
+        super.setUp();
 
         mockERC20 = new ExampleERC20();
         tokenHomeDecimals = 6;
@@ -73,43 +70,15 @@ contract ERC20TokenHomeTest is ERC20TokenTransferrerTest, TokenHomeTest {
         );
     }
 
-    function testZeroTeleporterRegistryAddress() public {
-        _invalidInitialization(
-            address(0),
-            address(this),
-            address(mockERC20),
-            tokenHomeDecimals,
-            "TeleporterRegistryApp: zero Teleporter registry address"
-        );
-    }
-
-    function testZeroTeleporterManagerAddress() public {
-        _invalidInitialization(
-            MOCK_TELEPORTER_REGISTRY_ADDRESS,
-            address(0),
-            address(mockERC20),
-            tokenHomeDecimals,
-            abi.encodeWithSelector(Ownable.OwnableInvalidOwner.selector, address(0))
-        );
-    }
-
-    function testZeroFeeTokenAddress() public {
-        _invalidInitialization(
-            MOCK_TELEPORTER_REGISTRY_ADDRESS,
-            address(this),
-            address(0),
-            tokenHomeDecimals,
-            _formatErrorMessage("zero token address")
-        );
-    }
-
     function testTokenDecimalsTooHigh() public {
-        _invalidInitialization(
+        app = new ERC20TokenHomeUpgradeable(ICMInitializable.Allowed);
+        vm.expectRevert(_formatErrorMessage("token decimals too high"));
+        app.initialize(
             MOCK_TELEPORTER_REGISTRY_ADDRESS,
             address(this),
+            1,
             address(mockERC20),
-            uint8(TokenScalingUtils.MAX_TOKEN_DECIMALS) + 1,
-            _formatErrorMessage("token decimals too high")
+            uint8(TokenScalingUtils.MAX_TOKEN_DECIMALS) + 1
         );
     }
 
@@ -177,19 +146,9 @@ contract ERC20TokenHomeTest is ERC20TokenTransferrerTest, TokenHomeTest {
             true
         );
         _setUpExpectedDeposit(amount, input.primaryFee);
-        TeleporterMessageInput memory expectedMessage = TeleporterMessageInput({
-            destinationBlockchainID: input.destinationBlockchainID,
-            destinationAddress: input.destinationTokenTransferrerAddress,
-            feeInfo: TeleporterFeeInfo({
-                feeTokenAddress: address(transferredToken), amount: input.primaryFee
-            }),
-            requiredGasLimit: input.requiredGasLimit,
-            allowedRelayerAddresses: new address[](0),
-            message: _encodeSingleHopSendMessage(
-                amount * tokenMultiplier, DEFAULT_RECIPIENT_ADDRESS
-            )
-        });
-        _checkExpectedTeleporterCallsForSend(expectedMessage);
+        _checkExpectedTeleporterCallsForSend(
+            _createSingleHopTeleporterMessageInput(input, amount * tokenMultiplier)
+        );
         vm.expectEmit(true, true, true, true, address(tokenTransferrer));
         emit TokensSent(_MOCK_MESSAGE_ID, address(this), input, amount * tokenMultiplier);
         _send(input, amount);
@@ -206,63 +165,6 @@ contract ERC20TokenHomeTest is ERC20TokenTransferrerTest, TokenHomeTest {
         );
         vm.expectEmit(true, true, true, true, address(mockERC20));
         emit Transfer(address(app), recipient, amount);
-    }
-
-    function _setUpExpectedSendAndCall(
-        bytes32 sourceBlockchainID,
-        OriginSenderInfo memory originInfo,
-        address recipient,
-        uint256 amount,
-        bytes memory payload,
-        uint256 gasLimit,
-        bool targetHasCode,
-        bool expectSuccess
-    ) internal override {
-        // The recipient contract will be approved to spend the tokens from the token home contract.
-        vm.expectEmit(true, true, true, true, address(mockERC20));
-        emit Approval(address(app), DEFAULT_RECIPIENT_CONTRACT_ADDRESS, amount);
-
-        if (targetHasCode) {
-            vm.etch(recipient, new bytes(1));
-
-            bytes memory expectedCalldata = abi.encodeCall(
-                IERC20SendAndCallReceiver.receiveTokens,
-                (
-                    sourceBlockchainID,
-                    originInfo.tokenTransferrerAddress,
-                    originInfo.senderAddress,
-                    address(mockERC20),
-                    amount,
-                    payload
-                )
-            );
-            if (expectSuccess) {
-                vm.mockCall(recipient, expectedCalldata, new bytes(0));
-            } else {
-                vm.mockCallRevert(recipient, expectedCalldata, new bytes(0));
-            }
-            vm.expectCall(recipient, 0, uint64(gasLimit), expectedCalldata);
-        } else {
-            vm.etch(recipient, new bytes(0));
-        }
-
-        // Then recipient contract approval is reset
-        vm.expectEmit(true, true, true, true, address(mockERC20));
-        emit Approval(address(app), DEFAULT_RECIPIENT_CONTRACT_ADDRESS, 0);
-
-        if (targetHasCode && expectSuccess) {
-            // The call should have succeeded.
-            vm.expectEmit(true, true, true, true, address(app));
-            emit CallSucceeded(DEFAULT_RECIPIENT_CONTRACT_ADDRESS, amount);
-        } else {
-            // The call should have failed.
-            vm.expectEmit(true, true, true, true, address(app));
-            emit CallFailed(DEFAULT_RECIPIENT_CONTRACT_ADDRESS, amount);
-
-            // Then the amount should be sent to the fallback recipient.
-            vm.expectEmit(true, true, true, true, address(mockERC20));
-            emit Transfer(address(app), address(DEFAULT_FALLBACK_RECIPIENT_ADDRESS), amount);
-        }
     }
 
     function _addCollateral(
@@ -314,14 +216,17 @@ contract ERC20TokenHomeTest is ERC20TokenTransferrerTest, TokenHomeTest {
     function _invalidInitialization(
         address teleporterRegistryAddress,
         address teleporterManagerAddress,
-        address feeTokenAddress,
-        uint8 tokenDecimals,
+        address tokenAddress,
         bytes memory expectedErrorMessage
-    ) private {
+    ) internal override {
         app = new ERC20TokenHomeUpgradeable(ICMInitializable.Allowed);
         vm.expectRevert(expectedErrorMessage);
         app.initialize(
-            teleporterRegistryAddress, teleporterManagerAddress, 1, feeTokenAddress, tokenDecimals
+            teleporterRegistryAddress, teleporterManagerAddress, 1, tokenAddress, tokenHomeDecimals
         );
+    }
+
+    function _erc20TokenAddress() internal view override returns (address) {
+        return address(mockERC20);
     }
 }

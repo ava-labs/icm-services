@@ -23,8 +23,38 @@ import {
     MultiHopSendMessage,
     MultiHopCallMessage
 } from "../interfaces/ITokenTransferrer.sol";
+import {IWarpMessenger} from "@subnet-evm/IWarpMessenger.sol";
+import {ExampleERC20} from "@mocks/ExampleERC20.sol";
+import {ERC20} from "@openzeppelin/contracts@5.1.0/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts@5.1.0/token/ERC20/IERC20.sol";
 import {IERC20Errors} from "@openzeppelin/contracts@5.1.0/interfaces/draft-IERC6093.sol";
+import {Address} from "@openzeppelin/contracts@5.1.0/utils/Address.sol";
+
+/**
+ * @notice A fee token that makes the given call whenever a fee is collected from a sender.
+ * Used to attempt to re-enter a token transferrer in the middle of a send.
+ */
+contract ReentrantFeeToken is ERC20 {
+    address private immutable _target;
+    bytes private _data;
+
+    constructor(
+        address target,
+        bytes memory data
+    ) ERC20("Reentrant Fee Token", "RFT") {
+        _target = target;
+        _data = data;
+    }
+
+    function transferFrom(
+        address,
+        address,
+        uint256
+    ) public override returns (bool) {
+        Address.functionCall(_target, _data);
+        return true;
+    }
+}
 
 abstract contract TokenTransferrerTest is Test {
     // convenience struct to reduce stack usage
@@ -92,6 +122,28 @@ abstract contract TokenTransferrerTest is Test {
     event Transfer(address indexed from, address indexed to, uint256 value);
     event Approval(address indexed owner, address indexed spender, uint256 value);
 
+    function setUp() public virtual {
+        vm.mockCall(
+            MOCK_TELEPORTER_MESSENGER_ADDRESS,
+            abi.encodeWithSelector(ITeleporterMessenger.sendCrossChainMessage.selector),
+            abi.encode(_MOCK_MESSAGE_ID)
+        );
+        // The token transferrer under test is deployed on the chain that its messages are sent from.
+        vm.mockCall(
+            WARP_PRECOMPILE_ADDRESS,
+            abi.encodeCall(IWarpMessenger.getBlockchainID, ()),
+            abi.encode(_getDefaultMessageSourceBlockchainID())
+        );
+        vm.expectCall(WARP_PRECOMPILE_ADDRESS, abi.encodeCall(IWarpMessenger.getBlockchainID, ()));
+
+        _initMockTeleporterRegistry();
+
+        vm.expectCall(
+            MOCK_TELEPORTER_REGISTRY_ADDRESS,
+            abi.encodeCall(TeleporterRegistry(MOCK_TELEPORTER_REGISTRY_ADDRESS).latestVersion, ())
+        );
+    }
+
     function testSendZeroRecipient() public {
         SendTokensInput memory input = _createDefaultSendTokensInput();
         input.recipient = address(0);
@@ -139,6 +191,15 @@ abstract contract TokenTransferrerTest is Test {
         input.fallbackRecipient = address(0);
         vm.expectRevert(_formatErrorMessage("zero fallback recipient address"));
         _sendAndCall(input, 0);
+    }
+
+    function testZeroSendAmount() public {
+        SendTokensInput memory input = _createDefaultSendTokensInput();
+        _setUpRegisteredRemote(
+            input.destinationBlockchainID, input.destinationTokenTransferrerAddress, 0
+        );
+        _setUpExpectedZeroAmountRevert();
+        _send(input, 0);
     }
 
     function testSendWithNoFeeAllowance() public {
@@ -197,6 +258,76 @@ abstract contract TokenTransferrerTest is Test {
         _sendSingleHopCallSuccess(amount, primaryFee);
     }
 
+    function testSendWithSeparateFeeAsset() public {
+        uint256 amount = 2e15;
+        uint256 feeAmount = 100;
+        ExampleERC20 separateFeeAsset = new ExampleERC20();
+        SendTokensInput memory input = _createDefaultSendTokensInput();
+        input.primaryFeeTokenAddress = address(separateFeeAsset);
+        input.primaryFee = feeAmount;
+
+        _setUpRegisteredRemote(
+            input.destinationBlockchainID, input.destinationTokenTransferrerAddress, 0
+        );
+        separateFeeAsset.approve(address(tokenTransferrer), feeAmount);
+        vm.expectCall(
+            address(separateFeeAsset),
+            abi.encodeCall(
+                IERC20.transferFrom, (address(this), address(tokenTransferrer), feeAmount)
+            )
+        );
+        _setUpExpectedDeposit(amount, 0);
+        _checkExpectedTeleporterCallsForSend(_createSingleHopTeleporterMessageInput(input, amount));
+        vm.expectEmit(true, true, true, true, address(tokenTransferrer));
+        emit TokensSent(_MOCK_MESSAGE_ID, address(this), input, amount);
+        _send(input, amount);
+    }
+
+    function testSendReentrancy() public {
+        uint256 amount = 2e15;
+
+        // Collecting the fee for the send attempts a send and call.
+        SendTokensInput memory input = _createDefaultSendTokensInput();
+        input.primaryFeeTokenAddress = address(
+            new ReentrantFeeToken(address(this), abi.encodeCall(this.reenterSendAndCall, ()))
+        );
+        input.primaryFee = 1;
+
+        _setUpRegisteredRemote(
+            input.destinationBlockchainID, input.destinationTokenTransferrerAddress, 0
+        );
+        _setUpExpectedDeposit(amount, 0);
+        vm.expectRevert("SendReentrancyGuard: send reentrancy");
+        _send(input, amount);
+    }
+
+    function testSendAndCallReentrancy() public {
+        uint256 amount = 2e15;
+
+        // Collecting the fee for the send and call attempts a send.
+        SendAndCallInput memory input = _createDefaultSendAndCallInput();
+        input.primaryFeeTokenAddress =
+            address(new ReentrantFeeToken(address(this), abi.encodeCall(this.reenterSend, ())));
+        input.primaryFee = 1;
+
+        _setUpRegisteredRemote(
+            input.destinationBlockchainID, input.destinationTokenTransferrerAddress, 0
+        );
+        _setUpExpectedDeposit(amount, 0);
+        vm.expectRevert("SendReentrancyGuard: send reentrancy");
+        _sendAndCall(input, amount);
+    }
+
+    // Called back by {ReentrantFeeToken} while the token transferrer is in the middle of a send.
+    function reenterSend() public {
+        _send(_createDefaultSendTokensInput(), 0);
+    }
+
+    // Called back by {ReentrantFeeToken} while the token transferrer is in the middle of a send.
+    function reenterSendAndCall() public {
+        _sendAndCall(_createDefaultSendAndCallInput(), 0);
+    }
+
     function _initMockTeleporterRegistry() internal {
         vm.mockCall(
             MOCK_TELEPORTER_REGISTRY_ADDRESS,
@@ -222,12 +353,6 @@ abstract contract TokenTransferrerTest is Test {
             MOCK_TELEPORTER_REGISTRY_ADDRESS,
             abi.encodeWithSelector(TeleporterRegistry.getLatestTeleporter.selector),
             abi.encode(ITeleporterMessenger(MOCK_TELEPORTER_MESSENGER_ADDRESS))
-        );
-
-        vm.mockCall(
-            MOCK_TELEPORTER_REGISTRY_ADDRESS,
-            abi.encodeWithSelector(TeleporterRegistry.getVersionFromAddress.selector),
-            abi.encode(1)
         );
     }
 
@@ -294,6 +419,24 @@ abstract contract TokenTransferrerTest is Test {
     ) internal virtual;
 
     function _setUpExpectedZeroAmountRevert() internal virtual;
+
+    // Sets up the expectations for a send and call delivered to a recipient contract that
+    // either accepts the call or reverts.
+    function _setUpExpectedSendAndCall(
+        bytes32 sourceBlockchainID,
+        OriginSenderInfo memory originInfo,
+        address recipient,
+        uint256 amount,
+        bytes memory payload,
+        uint256 gasLimit,
+        bool expectSuccess
+    ) internal virtual;
+
+    // Sets up the expectations for a send and call delivered to a recipient that has no code.
+    function _setUpExpectedSendAndCallNoCode(
+        address recipient,
+        uint256 amount
+    ) internal virtual;
 
     function _checkExpectedWithdrawal(
         address recipient,
