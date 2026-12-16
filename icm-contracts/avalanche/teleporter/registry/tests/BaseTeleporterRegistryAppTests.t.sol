@@ -182,6 +182,7 @@ abstract contract BaseTeleporterRegistryAppTest is BaseTeleporterRegistryTest {
         vm.expectEmit(true, true, true, true, address(app_));
         emit TeleporterAddressPaused(teleporterAddress_);
         app_.pauseTeleporterAddress(teleporterAddress_);
+        assertTrue(app_.isTeleporterAddressPaused(teleporterAddress_));
     }
 
     function _unpauseTeleporterAddressSuccess(
@@ -191,6 +192,7 @@ abstract contract BaseTeleporterRegistryAppTest is BaseTeleporterRegistryTest {
         vm.expectEmit(true, true, true, true, address(app_));
         emit TeleporterAddressUnpaused(teleporterAddress_);
         app_.unpauseTeleporterAddress(teleporterAddress_);
+        assertFalse(app_.isTeleporterAddressPaused(teleporterAddress_));
     }
 
     function _formatErrorMessage(
