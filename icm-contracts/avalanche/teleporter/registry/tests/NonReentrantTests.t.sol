@@ -20,6 +20,8 @@ import {TeleporterMessenger} from "@teleporter/TeleporterMessenger.sol";
 uint32 constant warpMessageIndex = 2;
 
 contract NonReentrantUpgradeableApp is TeleporterRegistryAppUpgradeable {
+    bool public reentered;
+
     function initialize(
         address teleporterRegistryAddress,
         uint256 minTeleporterVersion
@@ -41,11 +43,18 @@ contract NonReentrantUpgradeableApp is TeleporterRegistryAppUpgradeable {
     // The Warp Precompile is mocked to return a message that will call
     // TeleporterRegistryAppUpgradeable.receiveTeleporterMessage which should revert because it is
     // non-reentrant.
+    // This only happens on the first delivery. If the nested delivery were not rejected as
+    // reentrant, it would succeed, and Teleporter would report the message as executed.
     function _receiveTeleporterMessage(
         bytes32,
         address,
         bytes memory
     ) internal override {
+        if (reentered) {
+            return;
+        }
+        reentered = true;
+
         // Call `receiveCrossChainMessage` of the latest version of Teleporter
         getTeleporterMessenger().receiveCrossChainMessage(warpMessageIndex, address(this));
     }
@@ -56,6 +65,8 @@ contract NonReentrantUpgradeableApp is TeleporterRegistryAppUpgradeable {
 
 // The equivalent of NonReentrantUpgradeableApp for the non-upgradeable TeleporterRegistryApp.
 contract NonReentrantApp is TeleporterRegistryApp {
+    bool public reentered;
+
     constructor(
         address teleporterRegistryAddress,
         uint256 minTeleporterVersion
@@ -66,6 +77,11 @@ contract NonReentrantApp is TeleporterRegistryApp {
         address,
         bytes memory
     ) internal override {
+        if (reentered) {
+            return;
+        }
+        reentered = true;
+
         // Call `receiveCrossChainMessage` of the latest version of Teleporter
         _getTeleporterMessenger().receiveCrossChainMessage(warpMessageIndex, address(this));
     }
