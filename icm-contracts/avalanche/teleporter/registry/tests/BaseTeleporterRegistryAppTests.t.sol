@@ -7,7 +7,7 @@ pragma solidity 0.8.30;
 
 import {TeleporterRegistryAppUpgradeable} from "../TeleporterRegistryAppUpgradeable.sol";
 import {TeleporterRegistryApp} from "../TeleporterRegistryApp.sol";
-import {TeleporterRegistryTest} from "./TeleporterRegistryTests.t.sol";
+import {BaseTeleporterRegistryTest} from "./TeleporterRegistryTests.t.sol";
 import {ITeleporterMessenger, TeleporterMessageInput} from "@teleporter/ITeleporterMessenger.sol";
 import {TeleporterMessenger} from "@teleporter/TeleporterMessenger.sol";
 import {UnitTestMockERC20} from "@mocks/UnitTestMockERC20.sol";
@@ -82,7 +82,7 @@ contract ExampleRegistryApp is TeleporterRegistryApp {
     function _checkTeleporterRegistryAppAccess() internal virtual override {}
 }
 
-abstract contract BaseTeleporterRegistryAppTest is TeleporterRegistryTest {
+abstract contract BaseTeleporterRegistryAppTest is BaseTeleporterRegistryTest {
     bytes32 public constant DEFAULT_SOURCE_BLOCKCHAIN_ID =
         bytes32(hex"abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd");
     bytes32 public constant DEFAULT_DESTINATION_BLOCKCHAIN_ID =
@@ -104,7 +104,7 @@ abstract contract BaseTeleporterRegistryAppTest is TeleporterRegistryTest {
     event TeleporterAddressUnpaused(address indexed teleporterAddress);
 
     function setUp() public virtual override {
-        TeleporterRegistryTest.setUp();
+        BaseTeleporterRegistryTest.setUp();
         _addProtocolVersion(teleporterRegistry, teleporterAddress);
         _mockFeeAsset = new UnitTestMockERC20();
         TeleporterMessenger(teleporterAddress).initializeBlockchainID();

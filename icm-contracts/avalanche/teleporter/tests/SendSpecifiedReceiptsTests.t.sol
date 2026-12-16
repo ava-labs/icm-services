@@ -15,13 +15,6 @@ import {
 } from "./TeleporterMessengerTest.t.sol";
 
 contract SendSpecifiedReceiptsTest is TeleporterMessengerTest {
-    // The state of the contract gets reset before each
-    // test is run, with the `setUp()` function being called
-    // each time after deployment.
-    function setUp() public virtual override {
-        TeleporterMessengerTest.setUp();
-    }
-
     function testSuccess() public {
         // Mock receiving 3 messages from another chain
         address[3] memory relayerRewardAddresses = [
