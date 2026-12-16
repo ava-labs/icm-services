@@ -137,6 +137,38 @@ func TestServeAPI(t *testing.T) {
 	}
 }
 
+// The read timeout that ServeAPI sets bounds how long a request may take to arrive, not how long
+// it may take to handle. net/http lifts the read deadline once the request body has been read to
+// its end, so a handler that has decoded the request must keep a live context after the timeout
+// has passed.
+func TestReadTimeoutDoesNotCancelHandler(t *testing.T) {
+	const readTimeout = 200 * time.Millisecond
+
+	handled := make(chan error, 1)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var dst decodeTestRequest
+		if _, err := DecodeJSONBody(w, r, 1024, &dst); err != nil {
+			handled <- err
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			handled <- fmt.Errorf("request context ended while the handler was running: %w", r.Context().Err())
+		case <-time.After(5 * readTimeout):
+			handled <- nil
+		}
+	}))
+	server.Config.ReadTimeout = readTimeout
+	server.Start()
+	defer server.Close()
+
+	resp, err := http.Post(server.URL, "application/json", strings.NewReader(`{"value":"abc"}`))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.NoError(t, <-handled)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+}
+
 func TestServeAPIFailsIfPortIsTaken(t *testing.T) {
 	listener, port := listenOnFreePort(t)
 	defer listener.Close()

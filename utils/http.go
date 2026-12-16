@@ -20,8 +20,12 @@ const (
 	// The API handlers bound the size of a request body (see DecodeJSONBody), so a sender that has
 	// not delivered a whole request within apiReadTimeout is dropped rather than holding its
 	// connection and buffered bytes open, as is a keep-alive connection that stays idle for
-	// apiIdleTimeout. There is no write timeout, because handling a request can take far longer
-	// than reading it.
+	// apiIdleTimeout.
+	//
+	// Handling a request can take far longer than reading it, and neither timeout limits that:
+	// the server lifts the read deadline once the request body has been read to its end, so it
+	// does not cancel the context of a handler that is still running, and there is no write
+	// timeout.
 	apiReadTimeout = 30 * time.Second
 	apiIdleTimeout = 2 * time.Minute
 )
