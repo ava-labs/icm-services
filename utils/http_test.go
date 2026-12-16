@@ -4,12 +4,17 @@
 package utils
 
 import (
+	"context"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/stretchr/testify/require"
 )
 
@@ -86,4 +91,58 @@ func TestDecodeJSONBodyStopsReadingAtLimit(t *testing.T) {
 	require.ErrorAs(t, err, &maxBytesErr)
 	// One byte past the limit is read to tell a body at the limit from one over it.
 	require.LessOrEqual(t, len(prefix)+endless.read, limit+1)
+}
+
+// listenOnFreePort occupies a free port on every interface, as ServeAPI does.
+func listenOnFreePort(t *testing.T) (net.Listener, uint16) {
+	t.Helper()
+	listener, err := net.Listen("tcp", ":0")
+	require.NoError(t, err)
+	return listener, uint16(listener.Addr().(*net.TCPAddr).Port)
+}
+
+func TestServeAPI(t *testing.T) {
+	listener, port := listenOnFreePort(t)
+	require.NoError(t, listener.Close())
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ping", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	served := make(chan error, 1)
+	go func() {
+		served <- ServeAPI(ctx, logging.NoLog{}, port, mux)
+	}()
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	require.Eventually(t, func() bool {
+		resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/ping", port))
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode == http.StatusNoContent
+	}, 10*time.Second, 20*time.Millisecond, "the API never became available")
+
+	// Shutting down because the context is done is not an error.
+	cancel()
+	select {
+	case err := <-served:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("ServeAPI did not return after its context was cancelled")
+	}
+}
+
+func TestServeAPIFailsIfPortIsTaken(t *testing.T) {
+	listener, port := listenOnFreePort(t)
+	defer listener.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	err := ServeAPI(ctx, logging.NoLog{}, port, http.NewServeMux())
+	require.ErrorContains(t, err, "Failed to start server")
 }
