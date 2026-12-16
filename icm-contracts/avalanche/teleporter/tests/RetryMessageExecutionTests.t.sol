@@ -136,11 +136,17 @@ contract RetryMessageExecutionTest is TeleporterMessengerTest {
     function testCanNotReceiveMessageWhileRetrying() public {
         // First submit a message whose execution fails.
         (bytes32 sourceBlockchainID, TeleporterMessage memory message,) =
-            _receiveFailedMessage(false);
+            _receiveFailedMessage(true);
 
-        // Now retry it within a block with an odd timestamp.
+        // Now retry it within a block with an odd height, so that the destination contract goes
+        // on to call the teleporter contract to receive a message.
         // It should still fail because it tries to re-enter the teleporter contract.
-        vm.expectRevert();
+        vm.roll(13);
+        vm.expectCall(
+            address(teleporterMessenger),
+            abi.encodeCall(ITeleporterMessenger.receiveCrossChainMessage, (0, address(42)))
+        );
+        vm.expectRevert(_formatTeleporterErrorMessage("retry execution failed"));
         teleporterMessenger.retryMessageExecution(sourceBlockchainID, message);
     }
 
