@@ -964,29 +964,36 @@ func TestInitializeTrackedSubnetsSkipsZKOnlySources(t *testing.T) {
 	require.True(t, expectedSubnets.Equals(cfg.GetTrackedSubnets()))
 }
 
-// Validate fills the tracked subnets itself, before initializeTrackedSubnets runs, so it must
-// also leave out ZK-only sources. Otherwise their bogus subnet ID fails network health forever.
-func TestValidateDoesNotTrackZKOnlySourceSubnets(t *testing.T) {
-	zkSubnetID := ids.GenerateTestID()
+// Validate must leave the tracked subnets to initializeTrackedSubnets. It once tracked every
+// destination's subnet itself, so a destination that requires Primary Network signers stayed
+// tracked: the relayer connected to validators that never sign for it, and network health
+// depended on them. A ZK-only source's bogus subnet ID must stay out as well.
+func TestValidatedConfigTracksOnlySigningSubnets(t *testing.T) {
 	zkSource := TestValidSourceBlockchainConfig
 	zkSource.BlockchainID = ids.GenerateTestID().String()
-	zkSource.SubnetID = zkSubnetID.String()
+	zkSource.SubnetID = ids.GenerateTestID().String()
 	zkSource.MessageContracts = map[string]MessageProtocolConfig{
 		"0x0000000000000000000000000000000000000001": {MessageFormat: ZK.String()},
 	}
 	teleporterSource := TestValidSourceBlockchainConfig
-	destination := TestValidDestinationBlockchainConfig
+	selfSigned := TestValidDestinationBlockchainConfig
+	selfSigned.SubnetID = ids.GenerateTestID().String()
+	selfSigned.BlockchainID = ids.GenerateTestID().String()
+	primarySigned := TestValidDestinationBlockchainConfig
+	primarySigned.SubnetID = ids.GenerateTestID().String()
+	primarySigned.BlockchainID = ids.GenerateTestID().String()
 
 	cfg := TestValidConfig
-	cfg.trackedSubnets = set.Set[ids.ID]{}
 	cfg.SourceBlockchains = []*SourceBlockchain{&teleporterSource, &zkSource}
-	cfg.DestinationBlockchains = []*DestinationBlockchain{&destination}
+	cfg.DestinationBlockchains = []*DestinationBlockchain{&selfSigned, &primarySigned}
 	require.NoError(t, cfg.Validate())
 
-	tracked := cfg.GetTrackedSubnets()
-	require.False(t, tracked.Contains(zkSubnetID), "ZK-only source subnet must not be tracked")
-	require.True(t, tracked.Contains(teleporterSource.GetSubnetID()))
-	require.True(t, tracked.Contains(destination.GetSubnetID()))
+	// Stands in for initializeWarpConfigs, which reads the Warp configs over RPC.
+	primarySigned.warpConfig = WarpConfig{RequirePrimaryNetworkSigners: true}
+	require.NoError(t, cfg.initializeTrackedSubnets())
+
+	expectedSubnets := set.Of(teleporterSource.GetSubnetID(), selfSigned.GetSubnetID())
+	require.True(t, expectedSubnets.Equals(cfg.GetTrackedSubnets()))
 }
 
 func TestConfigSanitization(t *testing.T) {
