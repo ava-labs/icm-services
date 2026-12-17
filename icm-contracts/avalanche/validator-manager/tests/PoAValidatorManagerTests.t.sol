@@ -11,24 +11,11 @@ import {
     OwnableUpgradeable
 } from "@openzeppelin/contracts-upgradeable@5.1.0/access/OwnableUpgradeable.sol";
 import {Initializable} from "@openzeppelin/contracts@5.1.0/proxy/utils/Initializable.sol";
-import {IACP99Manager, PChainOwner, ConversionData} from "../interfaces/IACP99Manager.sol";
+import {IACP99Manager, PChainOwner} from "../interfaces/IACP99Manager.sol";
 import {IValidatorManager, ValidatorManager} from "../ValidatorManager.sol";
-import {ValidatorMessages} from "../ValidatorMessages.sol";
 
 contract PoAValidatorManagerTest is ValidatorManagerTest {
     ValidatorManager public app;
-
-    function setUp() public override {
-        ValidatorManagerTest.setUp();
-
-        _setUp();
-        _mockGetBlockchainID();
-
-        ConversionData memory conversion = _defaultConversionData();
-        bytes32 conversionID = sha256(ValidatorMessages.packConversionData(conversion));
-        _mockInitializeValidatorSet(conversionID);
-        validatorManager.initializeValidatorSet(conversion, 0);
-    }
 
     function testDisableInitialization() public {
         app = new ValidatorManager(ICMInitializable.Disallowed);
@@ -67,22 +54,6 @@ contract PoAValidatorManagerTest is ValidatorManagerTest {
             blsPublicKey: DEFAULT_BLS_PUBLIC_KEY,
             remainingBalanceOwner: DEFAULT_P_CHAIN_OWNER,
             disableOwner: DEFAULT_P_CHAIN_OWNER,
-            weight: weight
-        });
-    }
-
-    function _initiateValidatorRegistration(
-        bytes memory nodeID,
-        bytes memory blsPublicKey,
-        PChainOwner memory remainingBalanceOwner,
-        PChainOwner memory disableOwner,
-        uint64 weight
-    ) internal virtual override returns (bytes32) {
-        return app.initiateValidatorRegistration({
-            nodeID: nodeID,
-            blsPublicKey: blsPublicKey,
-            remainingBalanceOwner: remainingBalanceOwner,
-            disableOwner: disableOwner,
             weight: weight
         });
     }
