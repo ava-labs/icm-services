@@ -19,7 +19,7 @@ Namely:
 - `InfoAPI` : APIConfig
 - `APIPort` : (optional) defaults to 8080
 - `MetricsPort`: (optional) defaults to 8081
-- `SignatureCacheSize` integer (optional) defaults to 1024KB
+- `SignatureCacheSize` integer (optional): the maximum number of Warp messages for which collected validator signatures are cached. Defaults to 1048576. Whatever this is set to, the cache keeps at most 256 signatures per message and takes at most 64 MiB of memory, evicting the least recently used messages first. That is room for about 1,600 messages with 256 signatures each, or about 89,000 messages with one signature each.
 - `AllowPrivateIPs` bool (optional)
 - `TrackedSubnetIDs` []string (optional)
 - `ManuallyTrackedPeers` []PeerConfig
