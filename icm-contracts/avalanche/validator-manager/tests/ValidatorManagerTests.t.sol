@@ -102,6 +102,14 @@ abstract contract ValidatorManagerTest is Test {
         address[] memory addresses = new address[](1);
         addresses[0] = 0x1234567812345678123456781234567812345678;
         DEFAULT_P_CHAIN_OWNER = PChainOwner({threshold: 1, addresses: addresses});
+
+        _setUp();
+        _mockGetBlockchainID();
+
+        ConversionData memory conversion = _defaultConversionData();
+        bytes32 conversionID = sha256(ValidatorMessages.packConversionData(conversion));
+        _mockInitializeValidatorSet(conversionID);
+        validatorManager.initializeValidatorSet(conversion, 0);
     }
 
     function testInitiateValidatorRegistrationSuccess() public {
@@ -934,7 +942,16 @@ abstract contract ValidatorManagerTest is Test {
         PChainOwner memory remainingBalanceOwner,
         PChainOwner memory disableOwner,
         uint64 weight
-    ) internal virtual returns (bytes32);
+    ) internal returns (bytes32) {
+        return _initiateValidatorRegistration({
+            nodeID: nodeID,
+            blsPublicKey: blsPublicKey,
+            remainingBalanceOwner: remainingBalanceOwner,
+            disableOwner: disableOwner,
+            weight: weight,
+            rewardRecipient: address(this)
+        });
+    }
 
     function _completeValidatorRegistration(
         uint32 messageIndex

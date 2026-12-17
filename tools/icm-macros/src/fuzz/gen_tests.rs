@@ -1,0 +1,677 @@
+//! Generates the fuzz test files: one round trip test for every struct that got a factory.
+//!
+//! The tests are real `.t.sol` files, kept under repo control next to the profile's other tests,
+//! in `<profile>/tests/generated/<Source>.fuzz.t.sol`. `<Source>` is the file the struct is declared
+//! in, and `<profile>` is the profile's source directory.
+//!
+//! The rule keeps them current. It renders each file and compares it with the one on disk: when
+//! they match nothing happens, and when they differ it swaps the new text into the compile set,
+//! so the run being compiled tests what the macros generate now, and rewrites the file on disk so
+//! that the committed copy follows. A file that is not in the compile set yet is added to it.
+//!
+//! `setUp` tries a fixed number of seeds for each struct and keeps the ones whose value `pack` and
+//! `unpack` accept. A generated `assert` that rejects a value reverts with
+//! [`ASSERT_MESSAGE`](crate::common::ASSERT_MESSAGE), and `setUp` skips such a seed. Any other
+//! revert is passed on, however empty its data, so a panic, a slice past the end of the data or a
+//! failed hand-written `require` still fails.
+//!
+//! Each test then takes one of the kept seeds, builds the value with the struct's factory, packs
+//! it, unpacks the result and checks that unpacking read every byte and that packing the unpacked
+//! value gives the same bytes. When no field is skipped by either direction, the unpacked value
+//! must also equal the built one. Nothing is ever discarded, so every run is a complete round trip,
+//! and the value is rebuilt with gas metering paused, so that a test's gas is that of `pack`,
+//! `unpack` and the checks.
+//!
+//! `pack` and `unpack` are called through a small harness contract, so that an `unpack` that takes
+//! `calldata` can be called, and so that the buffer it is handed is a copy, which the memory form
+//! overwrites as it reads. The harness also checks each seed in a call of its own, since memory is
+//! only freed when a call returns, and many seeds in one frame run out of it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
+
+use forge_fmt::FormatterConfig;
+use foundry_compilers::artifacts::Source;
+use reforge::PreprocessingData;
+use reforge::span_utils::OriginalOffset;
+use serde::Serialize;
+use solar::ast::ContractKind;
+use solar::sema::Gcx;
+use solar::sema::hir::{ContractId, SourceId, StructId};
+
+use super::builder::fuzz_fn_name;
+use crate::common::ASSERT_MESSAGE;
+use crate::common::qualified_type_name_at;
+use crate::orchestrator::{FieldMode, ItemRecord, MacroKey, PackState};
+
+/// What a generated file imports: a symbol, and the file it is declared in.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Import {
+    source: PathBuf,
+    symbol: String,
+}
+
+/// A function the generated file calls.
+#[derive(Debug, Clone)]
+struct Callable {
+    /// The library it is declared in, or `None` at file level.
+    library: Option<String>,
+    name: String,
+    import: Import,
+}
+
+impl Callable {
+    /// How the generated file refers to the function.
+    fn path(&self) -> String {
+        match &self.library {
+            Some(library) => format!("{library}.{}", self.name),
+            None => self.name.clone(),
+        }
+    }
+}
+
+/// One round trip test.
+#[derive(Debug, Clone)]
+struct TestCase {
+    /// Tells the test cases of a file apart: the struct's pack function, without its `pack`, and the
+    /// library it is declared in.
+    ident: String,
+    /// The struct, as the generated file names it.
+    type_name: String,
+    type_import: Import,
+    factory: Callable,
+    pack: Callable,
+    unpack: Callable,
+    /// Whether the unpacked value has to equal the built one. A field that a direction skips is
+    /// not carried by the bytes, so it does not.
+    exact: bool,
+}
+
+/// A generated file: where it goes and what it holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneratedFile {
+    pub path: PathBuf,
+    pub text: String,
+}
+
+/// Generates the test file of every source that declares a struct in `emitted`, and brings the
+/// files up to date.
+///
+/// `emitted` is the structs that got a factory. A file that differs from the one on disk is
+/// rewritten there too.
+pub fn derive_fuzz_tests_with(
+    ctx: &Gcx,
+    data: &mut PreprocessingData<'_>,
+    state: &PackState,
+    emitted: &[StructId],
+) -> foundry_compilers::error::Result<()> {
+    let files = generated_files(ctx, data, state, emitted)
+        .map_err(foundry_compilers::error::SolcError::msg)?;
+    for file in &files {
+        sync(data, file).map_err(foundry_compilers::error::SolcError::msg)?;
+    }
+    remove_stale(data, &files).map_err(foundry_compilers::error::SolcError::msg)?;
+    Ok(())
+}
+
+/// The line that the template starts every generated file with, which tells a file that this
+/// generates from one that somebody wrote.
+const GENERATED_MARKER: &str = "Code generated by icm-macros. DO NOT EDIT.";
+
+/// The file name of a generated test file ends with this.
+const GENERATED_SUFFIX: &str = ".fuzz.t.sol";
+
+/// The paths a generated file imports by a relative path, as written.
+fn relative_imports_of(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter_map(|line| line.split_once("from \"")?.1.split_once('"'))
+        .map(|(path, _)| path)
+        .filter(|path| path.starts_with('.'))
+        .collect()
+}
+
+/// Removes the generated test files that no longer have a source to come from, from the compile
+/// set and from the disk.
+///
+/// A file is left behind when its source is renamed or deleted, when its `#[pack]` structs are
+/// removed, or when its factories can no longer be built. It would import functions that are gone,
+/// so the profile would no longer compile. A file is stale when it is not one of `kept` and
+///
+/// - it imports the source it is named after, that source is in this pass's input, and no test was
+///   made for it (its structs lost `#[pack]` or `#[unpack]`, are `#[fuzz(ignore)]`, or can no
+///   longer be built), or
+/// - it imports a file that is not there any more.
+///
+/// "Not produced this run" alone is not enough: a build that is not from scratch can run the rules
+/// without producing anything for sources it has already built, and those files are not stale. The
+/// source is found by the path the file imports, so a same-named file elsewhere does not count.
+/// Only a file in `tests/generated` that is named `*.fuzz.t.sol` and carries the generated marker is touched, so a
+/// test that somebody wrote there stays.
+fn remove_stale(data: &mut PreprocessingData<'_>, kept: &[GeneratedFile]) -> eyre::Result<()> {
+    // Compared without the project root, since the compile set and the disk may name a file
+    // either way.
+    let relative = |path: &Path| {
+        path.strip_prefix(data.root_dir)
+            .unwrap_or(path)
+            .to_path_buf()
+    };
+    let kept: BTreeSet<PathBuf> = kept.iter().map(|file| relative(&file.path)).collect();
+    let rooted = data.root_dir.join(data.src_dir);
+    let dirs: Vec<PathBuf> = [rooted.as_path(), data.src_dir]
+        .iter()
+        .map(|base| base.join("tests").join("generated"))
+        .collect();
+    let in_generated = |path: &Path| {
+        path.parent()
+            .is_some_and(|parent| dirs.iter().any(|dir| dir == parent))
+    };
+    // The sources of this pass, which is where a generated file's own source is looked for.
+    let inputs: BTreeSet<PathBuf> = data
+        .input
+        .iter()
+        .filter(|(path, _)| !in_generated(path))
+        .map(|(path, _)| relative(path))
+        .collect();
+    let is_stale = |path: &Path, text: &str| {
+        let Some(stem) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_suffix(GENERATED_SUFFIX))
+        else {
+            return false;
+        };
+        if !(in_generated(path)
+            && text
+                .lines()
+                .take(8)
+                .any(|line| line.contains(GENERATED_MARKER))
+            && !kept.contains(&relative(path)))
+        {
+            return false;
+        }
+        let parent = relative(path.parent().unwrap_or(Path::new("")));
+        relative_imports_of(text).into_iter().any(|import| {
+            let target = normalize(&parent.join(import));
+            // An import that is gone, or the source the file is named after, which this pass has
+            // seen and made no test for.
+            !data.root_dir.join(&target).exists()
+                || (target.file_stem().and_then(|name| name.to_str()) == Some(stem)
+                    && inputs.contains(&target))
+        })
+    };
+
+    let stale: Vec<PathBuf> = data
+        .input
+        .iter()
+        .filter(|(path, source)| is_stale(path, source.content.as_str()))
+        .map(|(path, _)| path.clone())
+        .collect();
+    for path in stale {
+        data.input.remove(&path);
+    }
+
+    // The unit tests leave the disk alone, as `sync` does.
+    if !cfg!(test)
+        && let Ok(entries) = std::fs::read_dir(&dirs[0])
+    {
+        for path in entries.flatten().map(|entry| entry.path()) {
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if is_stale(&path, &text) {
+                std::fs::remove_file(&path)?;
+                eprintln!("note: removed stale generated tests {}", path.display());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `path` with its `.` and `..` components resolved, without touching the disk.
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir if out.file_name().is_some() => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// The files that hold the tests of `emitted`, in path order.
+fn generated_files(
+    ctx: &Gcx,
+    data: &PreprocessingData<'_>,
+    state: &PackState,
+    emitted: &[StructId],
+) -> eyre::Result<Vec<GeneratedFile>> {
+    let fmt_config = fmt_config(data.root_dir)?;
+    // The tests of each source, in the order the structs are declared.
+    let mut by_source: BTreeMap<PathBuf, Vec<TestCase>> = BTreeMap::new();
+    for &id in emitted {
+        let struct_def = ctx.hir.strukt(id);
+        let key = MacroKey::from_span(ctx, struct_def.source, struct_def.span)?;
+        let Some(record) = state.get(key) else {
+            continue;
+        };
+        match test_case(ctx, id, record) {
+            Ok(case) => {
+                let source = real_path(ctx, struct_def.source)?;
+                by_source.entry(source).or_default().push(case);
+            }
+            Err(reason) => eprintln!("warning: no fuzz test for `{}`: {reason}", struct_def.name),
+        }
+    }
+
+    let mut files: BTreeMap<PathBuf, GeneratedFile> = BTreeMap::new();
+    for (source, cases) in by_source {
+        let Some(dir) = output_dir(data, &source) else {
+            continue;
+        };
+        let stem = source
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or_else(|| eyre::eyre!("`{}` has no file name", source.display()))?;
+        let path = dir.join(format!("{stem}.fuzz.t.sol"));
+        // Every name in the file is built from the identifier, so two structs may not share one.
+        let mut idents = BTreeSet::new();
+        for case in &cases {
+            eyre::ensure!(
+                idents.insert(case.ident.as_str()),
+                "two structs in `{}` would get the same test names (`{}`); give one of them a \
+                 different `name` on `#[pack]`",
+                source.display(),
+                case.ident
+            );
+        }
+        let text = format(render(&dir, &contract_stem(stem), &cases)?, &fmt_config);
+        eyre::ensure!(
+            files
+                .insert(path.clone(), GeneratedFile { path, text })
+                .is_none(),
+            "two sources would generate the same test file for `{stem}`; rename one of them"
+        );
+    }
+    Ok(files.into_values().collect())
+}
+
+/// The real path of `source`.
+fn real_path(ctx: &Gcx, source: SourceId) -> eyre::Result<PathBuf> {
+    ctx.sources
+        .get(source)
+        .and_then(|source| source.file.name.as_real())
+        .map(Path::to_path_buf)
+        .ok_or_else(|| eyre::eyre!("no real path for {source:?}"))
+}
+
+/// The directory the tests of `source` go in: `tests/generated` in the profile's source directory.
+///
+/// A source outside it has none: it is only here because the profile imports it, and the profile
+/// that holds it generates its tests, from the same place.
+fn output_dir(data: &PreprocessingData<'_>, source: &Path) -> Option<PathBuf> {
+    // The source directory is relative to the project root, and the sources are keyed by paths
+    // that either include the root or are relative to where the rules run from.
+    let rooted = data.root_dir.join(data.src_dir);
+    [rooted.as_path(), data.src_dir]
+        .into_iter()
+        .find(|base| source.starts_with(base))
+        .map(|base| base.join("tests").join("generated"))
+}
+
+/// The `[fmt]` section of the project's `foundry.toml`, which is what `reforge fmt` formats with.
+/// A project with no `foundry.toml`, or none with a `[fmt]` section, gets the defaults.
+///
+/// A key the formatter does not know is skipped, as `forge` does with a warning, and a value that
+/// cannot be read is an error: falling back to the defaults would make the generated files fail
+/// the very check they are formatted for.
+fn fmt_config(root: &Path) -> eyre::Result<FormatterConfig> {
+    let path = root.join("foundry.toml");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Ok(FormatterConfig::default());
+    };
+    let mut table: toml::Table = text
+        .parse()
+        .map_err(|e| eyre::eyre!("cannot read {}: {e}", path.display()))?;
+    let Some(toml::Value::Table(section)) = table.remove("fmt") else {
+        return Ok(FormatterConfig::default());
+    };
+
+    let mut merged = toml::Table::try_from(FormatterConfig::default())?;
+    for (key, value) in section {
+        if merged.contains_key(&key) {
+            merged.insert(key, value);
+        }
+    }
+    toml::Value::Table(merged)
+        .try_into()
+        .map_err(|e| eyre::eyre!("invalid [fmt] in {}: {e}", path.display()))
+}
+
+/// `text`, formatted the way `reforge fmt` would, so that the generated files pass its check. Text
+/// that cannot be formatted is left as it is.
+fn format(text: String, config: &FormatterConfig) -> String {
+    forge_fmt::format(&text, config.clone())
+        .into_ok()
+        .unwrap_or(text)
+}
+
+/// A file stem as part of a contract name: everything that is not a letter or a digit is dropped,
+/// underscores included, so that the name is CapWords.
+fn contract_stem(stem: &str) -> String {
+    stem.chars().filter(char::is_ascii_alphanumeric).collect()
+}
+
+/// Plans the test of struct `id`, or says why it cannot have one.
+fn test_case(ctx: &Gcx, id: StructId, record: &ItemRecord) -> Result<TestCase, String> {
+    let struct_def = ctx.hir.strukt(id);
+    let (Some(pack), Some(unpack)) = (&record.pack, &record.unpack) else {
+        return Err("it lacks `pack` or `unpack`".to_string());
+    };
+    // A private function of a library cannot be called from another contract, and the generated
+    // file is one. Every other visibility can be called: `internal` through the library's name
+    // too, since the harness calls it as `Library.function`.
+    for (direction, generated) in [("pack", pack), ("unpack", unpack)] {
+        if generated.visibility == "private" {
+            return Err(format!(
+                "`{}` is `private`, so a test cannot call it; give `#[{direction}]` another \
+                 visibility, or mark the struct `#[fuzz(ignore)]` to skip it without this warning",
+                generated.fn_name
+            ));
+        }
+    }
+    let source = real_path(ctx, struct_def.source).map_err(|e| e.to_string())?;
+
+    // Functions at file level sit in the struct's own file, and the ones in a library in the
+    // file of that library. Only a library can be called from outside, since the functions are
+    // `internal`.
+    let callable = |contract: Option<ContractId>, name: String| -> Result<Callable, String> {
+        match contract {
+            Some(id) => {
+                let library = ctx.hir.contract(id);
+                if library.kind != ContractKind::Library {
+                    return Err(format!(
+                        "`{name}` is in `{}`, which is not a library, so a test cannot call it",
+                        library.name
+                    ));
+                }
+                Ok(Callable {
+                    library: Some(library.name.to_string()),
+                    name,
+                    import: Import {
+                        source: real_path(ctx, library.source).map_err(|e| e.to_string())?,
+                        symbol: library.name.to_string(),
+                    },
+                })
+            }
+            None => Ok(Callable {
+                library: None,
+                import: Import {
+                    source: source.clone(),
+                    symbol: name.clone(),
+                },
+                name,
+            }),
+        }
+    };
+    let factory = callable(pack.contract, fuzz_fn_name(&pack.fn_name))?;
+    let pack_fn = callable(pack.contract, pack.fn_name.clone())?;
+    let unpack_fn = callable(unpack.contract, unpack.fn_name.clone())?;
+
+    // The struct is imported by the library it is declared in, if it is in one.
+    let type_import = match struct_def.contract {
+        Some(id) => {
+            let library = ctx.hir.contract(id);
+            Import {
+                source: real_path(ctx, library.source).map_err(|e| e.to_string())?,
+                symbol: library.name.to_string(),
+            }
+        }
+        None => Import {
+            source: source.clone(),
+            symbol: struct_def.name.to_string(),
+        },
+    };
+    let type_name =
+        qualified_type_name_at(ctx, struct_def.name.as_str(), struct_def.contract, None);
+
+    // Joined without underscores, so that every name built from it is mixedCase.
+    let stem = pack.fn_name.strip_prefix("pack").unwrap_or(&pack.fn_name);
+    let mut stem_chars = stem.chars();
+    let stem: String = stem_chars
+        .next()
+        .map(|first| first.to_ascii_uppercase())
+        .into_iter()
+        .chain(stem_chars)
+        .filter(|c| *c != '_')
+        .collect();
+    let ident = match &pack_fn.library {
+        Some(library) => format!("{library}{stem}"),
+        None => stem,
+    };
+    let exact = (0..struct_def.fields.len()).all(|index| {
+        [pack, unpack].iter().all(|generated| {
+            generated
+                .fields
+                .get(index)
+                .is_none_or(|field| field.mode != FieldMode::Skipped)
+        })
+    });
+
+    Ok(TestCase {
+        ident,
+        type_name,
+        type_import,
+        factory,
+        pack: pack_fn,
+        unpack: unpack_fn,
+        exact,
+    })
+}
+
+/// The path to import `target` by, from a file in directory `from`.
+fn relative_import(from: &Path, target: &Path) -> String {
+    let from: Vec<_> = from.components().collect();
+    let target: Vec<_> = target.components().collect();
+    let shared = from.iter().zip(&target).take_while(|(a, b)| a == b).count();
+    let mut parts: Vec<String> = vec!["..".to_string(); from.len() - shared];
+    parts.extend(target[shared..].iter().filter_map(|part| match part {
+        Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+        _ => None,
+    }));
+    if parts.first().is_none_or(|first| first != "..") {
+        parts.insert(0, ".".to_string());
+    }
+    parts.join("/")
+}
+
+/// The template of a generated test file. It is part of the binary, which is copied elsewhere to
+/// be used.
+const TEMPLATE: &str = include_str!("../../templates/gen_tests.sol.tera");
+
+/// How many seeds each test contract's `setUp` tries.
+const FIXTURE_ATTEMPTS: usize = 256;
+
+/// What the template is given. The fields are documented at the top of the template.
+#[derive(Serialize)]
+struct FileContext<'a> {
+    name: &'a str,
+    attempts: usize,
+    assert_message: &'a str,
+    imports: Vec<ImportContext>,
+    cases: Vec<CaseContext>,
+}
+
+/// One `import {symbols} from "path";` line.
+#[derive(Serialize)]
+struct ImportContext {
+    symbols: String,
+    path: String,
+}
+
+/// One struct, with everything the template writes about it as text.
+#[derive(Serialize)]
+struct CaseContext {
+    ident: String,
+    type_name: String,
+    factory: String,
+    pack: String,
+    unpack: String,
+    exact: bool,
+}
+
+/// The text of the test file for `cases`, which goes in directory `dir`. `name` makes the names of
+/// its contracts.
+fn render(dir: &Path, name: &str, cases: &[TestCase]) -> eyre::Result<String> {
+    let mut imports: BTreeMap<&Path, BTreeSet<&str>> = BTreeMap::new();
+    for case in cases {
+        for import in [
+            &case.type_import,
+            &case.factory.import,
+            &case.pack.import,
+            &case.unpack.import,
+        ] {
+            imports
+                .entry(&import.source)
+                .or_default()
+                .insert(&import.symbol);
+        }
+    }
+
+    let context = FileContext {
+        name,
+        attempts: FIXTURE_ATTEMPTS,
+        assert_message: ASSERT_MESSAGE,
+        imports: imports
+            .into_iter()
+            .map(|(source, symbols)| ImportContext {
+                symbols: symbols.into_iter().collect::<Vec<_>>().join(", "),
+                path: relative_import(dir, source),
+            })
+            .collect(),
+        cases: cases
+            .iter()
+            .map(|case| CaseContext {
+                ident: case.ident.clone(),
+                type_name: case.type_name.clone(),
+                factory: case.factory.path(),
+                pack: case.pack.path(),
+                unpack: case.unpack.path(),
+                exact: case.exact,
+            })
+            .collect(),
+    };
+    // Not HTML, so nothing is escaped.
+    let context = tera::Context::from_serialize(&context)?;
+    Ok(tera::Tera::one_off(TEMPLATE, &context, false)?)
+}
+
+/// Brings the file in line with `file`: in the compile set, and on disk, except in the unit tests.
+fn sync(data: &mut PreprocessingData<'_>, file: &GeneratedFile) -> eyre::Result<()> {
+    match data.input.get(&file.path) {
+        Some(current) => {
+            let current = current.content.as_str();
+            if current != file.text {
+                let end = current.len();
+                // `replace` leaves an empty range alone, so an empty file is filled by inserting.
+                let entry = data
+                    .entry(&file.path, &file.text)
+                    .ok_or_else(|| {
+                        eyre::eyre!("{} is not in the compile set", file.path.display())
+                    })?
+                    .with("fuzz", None);
+                if end == 0 {
+                    entry.insert(OriginalOffset::new(0))?;
+                } else {
+                    entry.replace(OriginalOffset::new(0)..OriginalOffset::new(end))?;
+                }
+            }
+        }
+        None => {
+            data.input
+                .insert(file.path.clone(), Source::new(file.text.clone()));
+        }
+    }
+
+    // The unit tests run on fixtures and compare the expanded text with `expected`. A file written
+    // into a fixture would be loaded by the next run, so they leave the disk alone.
+    // A compile-set path is relative to the project root, which is not necessarily the current
+    // directory. `join` leaves an absolute path as it is.
+    let disk_path = data.root_dir.join(&file.path);
+    if !cfg!(test)
+        && std::fs::read_to_string(&disk_path).ok().as_deref() != Some(file.text.as_str())
+    {
+        if let Some(parent) = disk_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&disk_path, &file.text)?;
+        eprintln!("note: updated generated tests in {}", file.path.display());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_imports() {
+        let dir = Path::new("icm-contracts/common/tests/generated");
+        assert_eq!(
+            relative_import(dir, Path::new("icm-contracts/common/ICM.sol")),
+            "../../ICM.sol"
+        );
+        assert_eq!(
+            relative_import(
+                dir,
+                Path::new("icm-contracts/ethereum/utils/ValidatorSets.sol")
+            ),
+            "../../../ethereum/utils/ValidatorSets.sol"
+        );
+        assert_eq!(
+            relative_import(
+                Path::new("src/tests/generated"),
+                Path::new("src/tests/generated/Other.sol")
+            ),
+            "./Other.sol"
+        );
+    }
+
+    #[test]
+    fn finds_the_relative_imports_of_a_generated_file() {
+        let text = "import {Test} from \"@forge-std/Test.sol\";\n\
+                    import {ICM, ICMMessage} from \"../../ICM.sol\";\n\
+                    import { A } from \"./A.sol\";\n\
+                    contract C {}\n";
+        assert_eq!(relative_imports_of(text), ["../../ICM.sol", "./A.sol"]);
+    }
+
+    /// The repo's own `foundry.toml` has a key this formatter does not know, which must not make
+    /// the rest of `[fmt]` be ignored.
+    #[test]
+    fn reads_the_repo_fmt_config() {
+        let config = fmt_config(Path::new("../..")).expect("the repo's [fmt] is valid");
+        assert_eq!(config.line_length, 100);
+        assert!(!config.bracket_spacing);
+        assert_eq!(
+            config.multiline_func_header,
+            forge_fmt::MultilineFuncHeaderStyle::ParamsAlways
+        );
+    }
+
+    #[test]
+    fn a_project_without_fmt_config_gets_the_defaults() {
+        let config = fmt_config(Path::new("no/such/dir")).unwrap();
+        assert_eq!(config, FormatterConfig::default());
+    }
+
+    #[test]
+    fn contract_stems_are_identifiers() {
+        assert_eq!(contract_stem("ICM"), "ICM");
+        assert_eq!(contract_stem("Round-Trip.v2"), "RoundTripv2");
+        assert_eq!(contract_stem("Round_Trip"), "RoundTrip");
+    }
+}
