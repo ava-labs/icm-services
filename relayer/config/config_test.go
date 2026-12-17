@@ -280,11 +280,7 @@ func TestMultipleSignersConfig(t *testing.T) {
 			flags := []string{"--config-file", configFile}
 			testCase.envSetter()
 
-			fs := BuildFlagSet()
-			if err := fs.Parse(flags); err != nil {
-				panic(fmt.Errorf("couldn't parse flags: %w", err))
-			}
-			v, err := BuildViper(fs)
+			v, err := basecfg.BuildViperFromArgs("icm-relayer", "", UsageText, flags)
 			require.NoError(t, err)
 			parsedCfg, err := NewConfig(v)
 			require.NoError(t, err)

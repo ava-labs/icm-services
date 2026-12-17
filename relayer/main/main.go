@@ -8,19 +8,17 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/ava-labs/avalanchego/api/info"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/plugin/evm"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
-	"github.com/ava-labs/avalanchego/network/peer"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/logging"
 	merklevalidatorsetregistry "github.com/ava-labs/icm-services/abi-bindings/go/MerkleValidatorSetRegistry"
 	zkadapter "github.com/ava-labs/icm-services/abi-bindings/go/verifiers/ethereum/ZKAdapter"
+	basecfg "github.com/ava-labs/icm-services/config"
 	metricsServer "github.com/ava-labs/icm-services/metrics"
 	"github.com/ava-labs/icm-services/peers"
 	"github.com/ava-labs/icm-services/peers/clients"
@@ -47,6 +45,8 @@ import (
 var version = "v0.0.0-dev"
 
 const (
+	serviceName = "icm-relayer"
+
 	relayerMetricsPrefix        = "app"
 	peerNetworkMetricsPrefix    = "peers"
 	msgCreatorMetricsPrefix     = "msgcreator"
@@ -55,14 +55,6 @@ const (
 	// The size of the FIFO cache for epoched validator sets
 	// The Cache will store validator sets for the most recent N P-Chain heights.
 	validatorSetCacheSize = 100
-
-	apiReadHeaderTimeout = 10 * time.Second
-	// A request body is at most api.MaxRequestBodySize, so a sender that has not delivered a whole
-	// request within apiReadTimeout is dropped rather than holding its connection and buffered
-	// bytes open, as is a keep-alive connection that stays idle for apiIdleTimeout. There is no
-	// write timeout, because relaying a message can take far longer than reading the request.
-	apiReadTimeout = 30 * time.Second
-	apiIdleTimeout = 2 * time.Minute
 )
 
 func main() {
@@ -71,7 +63,7 @@ func main() {
 	evm.RegisterAllLibEVMExtras()
 
 	logger := logging.NewLogger(
-		"icm-relayer",
+		serviceName,
 		logging.NewWrappedCore(
 			logging.Info,
 			os.Stdout,
@@ -164,21 +156,7 @@ func main() {
 
 	// Initialize the global app request network
 	logger.Info("Initializing app request network")
-	// The app request network generates P2P networking logs that are verbose at the info level.
-	// Unless the log level is debug or lower, set the network log level to error to avoid spamming the logs.
-	// We do not collect metrics for the network.
-	networkLogLevel := logging.Error
-	if logLevel <= logging.Debug {
-		networkLogLevel = logLevel
-	}
-	networkLogger := logging.NewLogger(
-		"p2p-network",
-		logging.NewWrappedCore(
-			networkLogLevel,
-			os.Stdout,
-			logging.JSON.ConsoleEncoder(),
-		),
-	)
+	networkLogger := peers.NewNetworkLogger(logLevel)
 
 	// Initialize message creator passed down to relayers for creating app requests.
 	// We do not collect metrics for the message creator.
@@ -192,15 +170,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	var manuallyTrackedPeers []info.Peer
-	for _, p := range cfg.ManuallyTrackedPeers {
-		manuallyTrackedPeers = append(manuallyTrackedPeers, info.Peer{
-			Info: peer.Info{
-				PublicIP: p.GetIP(),
-				ID:       p.GetID(),
-			},
-		})
-	}
+	manuallyTrackedPeers := peers.InfoPeers(cfg.ManuallyTrackedPeers)
 
 	network, err := peers.NewNetwork(
 		ctx,
@@ -305,26 +275,7 @@ func main() {
 	api.HandleRelayMessage(apiMux, logger, messageCoordinator)
 
 	errGroup.Go(func() error {
-		httpServer := &http.Server{
-			Addr:              fmt.Sprintf(":%d", cfg.APIPort),
-			Handler:           apiMux,
-			ReadHeaderTimeout: apiReadHeaderTimeout,
-			ReadTimeout:       apiReadTimeout,
-			IdleTimeout:       apiIdleTimeout,
-		}
-		// Handle graceful shutdown
-		go func() {
-			<-ctx.Done()
-			if err := httpServer.Shutdown(context.Background()); err != nil {
-				logger.Error("Failed to shutdown server", zap.Error(err))
-			}
-		}()
-
-		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			return fmt.Errorf("Failed to start server: %w", err)
-		}
-
-		return nil
+		return utils.ServeAPI(ctx, logger, cfg.APIPort, apiMux)
 	})
 
 	// Create listeners for each of the subnets configured as a source
@@ -365,20 +316,8 @@ func main() {
 		})
 	}
 
-	// Handle os signal
-	go func() {
-		sigChan := make(chan os.Signal, 1)
-		signal.Notify(sigChan, os.Interrupt, syscall.SIGINT, syscall.SIGTERM)
-
-		select {
-		case sig := <-sigChan:
-			logger.Info("Received os signal", zap.Stringer("signal", sig))
-			// Cancel the parent context
-			// This will cascade to errgroup context
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
+	// Handle os signal by cancelling the parent context, which cascades to the errgroup context
+	utils.CancelOnSignal(ctx, logger, cancel)
 
 	logger.Info("Initialization complete")
 	if err := errGroup.Wait(); err != nil {
@@ -390,39 +329,10 @@ func main() {
 }
 
 // buildConfig parses the flags and builds the config
-// Errors here should call log.Fatalf to exit the program
-// since these errors are prior to building the logger struct
 func buildConfig() (*config.Config, error) {
-	fs := config.BuildFlagSet()
-	// Parse the flags
-	if err := fs.Parse(os.Args[1:]); err != nil {
-		config.DisplayUsageText()
-		return nil, fmt.Errorf("couldn't parse flags: %w", err)
-	}
-
-	// If the version flag is set, display the version then exit
-	displayVersion, err := fs.GetBool(config.VersionKey)
+	v, err := basecfg.BuildViperFromArgs(serviceName, version, config.UsageText, os.Args[1:])
 	if err != nil {
-		return nil, fmt.Errorf("error reading flag value: %s: %w", config.VersionKey, err)
-	}
-	if displayVersion {
-		fmt.Printf("%s\n", version)
-		os.Exit(0)
-	}
-
-	// If the help flag is set, output the usage text then exit
-	help, err := fs.GetBool(config.HelpKey)
-	if err != nil {
-		return nil, fmt.Errorf("error reading flag value: %s: %w", config.HelpKey, err)
-	}
-	if help {
-		config.DisplayUsageText()
-		os.Exit(0)
-	}
-
-	v, err := config.BuildViper(fs)
-	if err != nil {
-		return nil, fmt.Errorf("couldn't build viper: %w", err)
+		return nil, err
 	}
 
 	cfg, err := config.NewConfig(v)

@@ -10,7 +10,6 @@ import (
 
 	commonConfig "github.com/ava-labs/icm-services/config"
 	"github.com/ava-labs/icm-services/utils"
-	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
 
@@ -25,46 +24,20 @@ func NewConfig(v *viper.Viper) (Config, error) {
 	return cfg, nil
 }
 
-// Build the viper instance. The config file must be provided via the command line flag or environment variable.
-// All config keys may be provided via config file or environment variable.
-func BuildViper(fs *pflag.FlagSet) (*viper.Viper, error) {
-	v := viper.New()
-	v.AutomaticEnv()
-	// Map flag names to env var names. Flags are capitalized, and hyphens are replaced with underscores.
-	v.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
-
-	var err error
-	var filename = os.Getenv(ConfigFileEnvKey)
-	if filename == "" {
-		filename, err = fs.GetString(ConfigFileKey)
-		if err != nil {
-			return nil, fmt.Errorf("config file not set via flag or environment variable: %w", err)
-		}
-	}
-
-	v.SetConfigFile(filename)
-	v.SetConfigType("json")
-	if err := v.ReadInConfig(); err != nil {
-		return nil, err
-	}
-
-	return v, nil
-}
-
-func SetDefaultConfigValues(v *viper.Viper) {
-	v.SetDefault(LogLevelKey, defaultLogLevel)
+func setDefaultConfigValues(v *viper.Viper) {
+	v.SetDefault(commonConfig.LogLevelKey, defaultLogLevel)
 	v.SetDefault(StorageLocationKey, defaultStorageLocation)
 	v.SetDefault(ProcessMissedBlocksKey, defaultProcessMissedBlocks)
-	v.SetDefault(APIPortKey, defaultAPIPort)
-	v.SetDefault(MetricsPortKey, defaultMetricsPort)
+	v.SetDefault(commonConfig.APIPortKey, defaultAPIPort)
+	v.SetDefault(commonConfig.MetricsPortKey, defaultMetricsPort)
 	v.SetDefault(DBWriteIntervalSecondsKey, defaultIntervalSeconds)
 	v.SetDefault(
-		SignatureCacheSizeKey,
+		commonConfig.SignatureCacheSizeKey,
 		defaultSignatureCacheSize,
 	)
 	v.SetDefault(InitialConnectionTimeoutSecondsKey, defaultInitialConnectionTimeoutSeconds)
 	v.SetDefault(MaxConcurrentMessagesKey, defaultMaxConcurrentMessages)
-	v.SetDefault(ValidatorRefreshPeriodSecondsKey, defaultValidatorRefreshPeriodSeconds)
+	v.SetDefault(commonConfig.ValidatorRefreshPeriodSecondsKey, defaultValidatorRefreshPeriodSeconds)
 }
 
 // BuildConfig constructs the relayer config using Viper.
@@ -76,7 +49,7 @@ func SetDefaultConfigValues(v *viper.Viper) {
 // Returns the Config
 func BuildConfig(v *viper.Viper) (Config, error) {
 	// Set default values
-	SetDefaultConfigValues(v)
+	setDefaultConfigValues(v)
 
 	// Build the config from Viper
 	var cfg Config
@@ -122,13 +95,11 @@ func BuildConfig(v *viper.Viper) (Config, error) {
 		)
 	}
 
-	if v.IsSet(commonConfig.TLSKeyPathKey) || v.IsSet(commonConfig.TLSCertPathKey) {
-		cert, err := commonConfig.GetTLSCertFromFile(v)
-		if err != nil {
-			return cfg, fmt.Errorf("failed to initialize TLS certificate: %w", err)
-		}
-		cfg.tlsCert = cert
+	cert, err := commonConfig.GetTLSCertFromFile(v)
+	if err != nil {
+		return cfg, fmt.Errorf("failed to initialize TLS certificate: %w", err)
 	}
+	cfg.tlsCert = cert
 
 	return cfg, nil
 }
