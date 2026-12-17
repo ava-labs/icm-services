@@ -6,7 +6,11 @@ package utils
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
+
+	"golang.org/x/net/netutil"
 )
 
 // DecodeJSONBody decodes the JSON body of [r] into [dst], reading at most [maxBytes] of it. A
@@ -26,4 +30,23 @@ func DecodeJSONBody(w http.ResponseWriter, r *http.Request, maxBytes int64, dst 
 		return http.StatusRequestEntityTooLarge, err
 	}
 	return http.StatusBadRequest, err
+}
+
+// ListenWithConnLimit listens on the TCP address [addr] and returns a listener that keeps at
+// most [maxConns] accepted connections open at once. Connections over the limit are not accepted
+// until an open one is closed, so they wait in the kernel's backlog without taking a file
+// descriptor, goroutine or buffers from the process. This keeps clients that open connections
+// and stall them from exhausting resources that the rest of the process shares.
+//
+// The limit bounds how many connections are open, not for how long. A server using the listener
+// must also set read, write and idle timeouts, so that a stalled connection gives up its slot.
+func ListenWithConnLimit(addr string, maxConns int) (net.Listener, error) {
+	if maxConns < 1 {
+		return nil, fmt.Errorf("connection limit must be positive, got %d", maxConns)
+	}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	return netutil.LimitListener(listener, maxConns), nil
 }

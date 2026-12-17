@@ -44,6 +44,23 @@ const (
 	validatorSetCacheSize = 750
 
 	apiReadHeaderTimeout = 10 * time.Second
+	// A request body is at most api.MaxRequestBodySize, so a sender that has not delivered a whole
+	// request within apiReadTimeout is dropped rather than holding its connection and buffered
+	// bytes open, as is a keep-alive connection that stays idle for apiIdleTimeout.
+	apiReadTimeout = 30 * time.Second
+	apiIdleTimeout = 2 * time.Minute
+	// The write deadline starts once a request's headers have been read, so it has to cover reading
+	// the body and aggregating the signatures before any of the response is written. Aggregation is
+	// allowed twice its timeout, because some of its steps, such as retrying connections to
+	// validators, do not stop when the request's context expires. Past the deadline, a client that
+	// does not read its response no longer holds the connection.
+	apiWriteTimeout = apiReadTimeout + 2*utils.DefaultCreateSignedMessageTimeout
+	// The most API connections held open at once. Further connections wait to be accepted until
+	// one closes. The API shares the process's file descriptors and memory with the connections to
+	// validators. Each open connection takes a descriptor and can carry a body of up to
+	// api.MaxRequestBodySize, which takes about twice its size to decode, so at this limit request
+	// bodies account for at most about 1 GiB.
+	apiMaxConnections = 128
 )
 
 func main() {
@@ -200,6 +217,9 @@ func main() {
 			Addr:              fmt.Sprintf(":%d", cfg.APIPort),
 			Handler:           apiMux,
 			ReadHeaderTimeout: apiReadHeaderTimeout,
+			ReadTimeout:       apiReadTimeout,
+			WriteTimeout:      apiWriteTimeout,
+			IdleTimeout:       apiIdleTimeout,
 		}
 		// Handle graceful shutdown
 		go func() {
@@ -209,7 +229,11 @@ func main() {
 			}
 		}()
 
-		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		listener, err := utils.ListenWithConnLimit(httpServer.Addr, apiMaxConnections)
+		if err != nil {
+			return fmt.Errorf("Failed to start server: %w", err)
+		}
+		if err := httpServer.Serve(listener); err != nil && err != http.ErrServerClosed {
 			return fmt.Errorf("Failed to start server: %w", err)
 		}
 

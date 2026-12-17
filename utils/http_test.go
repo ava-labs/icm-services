@@ -4,11 +4,15 @@
 package utils
 
 import (
+	"bufio"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -86,4 +90,81 @@ func TestDecodeJSONBodyStopsReadingAtLimit(t *testing.T) {
 	require.ErrorAs(t, err, &maxBytesErr)
 	// One byte past the limit is read to tell a body at the limit from one over it.
 	require.LessOrEqual(t, len(prefix)+endless.read, limit+1)
+}
+
+func TestListenWithConnLimitRejectsNonPositiveLimit(t *testing.T) {
+	for _, maxConns := range []int{0, -1} {
+		listener, err := ListenWithConnLimit("127.0.0.1:0", maxConns)
+		require.Error(t, err)
+		require.Nil(t, listener)
+	}
+}
+
+// Connections over the limit must not be accepted, so that clients which open connections and
+// stall them cannot hold more than the limit's worth of file descriptors and buffers. A waiting
+// connection must be served once an open one is closed.
+func TestListenWithConnLimitCapsOpenConnections(t *testing.T) {
+	const limit = 3
+
+	listener, err := ListenWithConnLimit("127.0.0.1:0", limit)
+	require.NoError(t, err)
+
+	var accepted atomic.Int32
+	server := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}),
+		ConnState: func(_ net.Conn, state http.ConnState) {
+			if state == http.StateNew {
+				accepted.Add(1)
+			}
+		},
+		ReadHeaderTimeout: time.Minute,
+	}
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- server.Serve(listener) }()
+	t.Cleanup(func() {
+		require.NoError(t, server.Close())
+		require.ErrorIs(t, <-serveErr, http.ErrServerClosed)
+	})
+
+	dial := func() net.Conn {
+		conn, err := net.Dial("tcp", listener.Addr().String())
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close() })
+		return conn
+	}
+
+	// Fill every slot with a connection that never sends a request.
+	stalled := make([]net.Conn, limit)
+	for i := range stalled {
+		stalled[i] = dial()
+	}
+	require.Eventually(
+		t,
+		func() bool { return accepted.Load() == limit },
+		10*time.Second,
+		10*time.Millisecond,
+	)
+
+	// One more connection completes its handshake in the kernel's backlog, but the server must
+	// neither accept it nor answer the request it sends.
+	waiting := dial()
+	_, err = io.WriteString(waiting, "GET / HTTP/1.1\r\nHost: test\r\n\r\n")
+	require.NoError(t, err)
+	require.Never(
+		t,
+		func() bool { return accepted.Load() > limit },
+		250*time.Millisecond,
+		10*time.Millisecond,
+	)
+
+	// Closing a stalled connection frees its slot for the waiting one.
+	require.NoError(t, stalled[0].Close())
+	require.NoError(t, waiting.SetReadDeadline(time.Now().Add(10*time.Second)))
+	resp, err := http.ReadResponse(bufio.NewReader(waiting), nil)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
+	require.Equal(t, int32(limit+1), accepted.Load())
 }
