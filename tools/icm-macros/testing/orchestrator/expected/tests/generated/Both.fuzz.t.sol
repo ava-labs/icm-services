@@ -59,8 +59,9 @@ abstract contract BothFuzzBase is Test {
     BothFuzzHarness internal _harness = new BothFuzzHarness();
 
     /// The seeds that gave a value `setUp` found accepted, smallest packed value first. The
-    /// fuzzer shrinks `pick` towards 0, so a failure tends towards a smaller value, though the
-    /// shrinker does not always get to the smallest.
+    /// fuzzer shrinks `pick` towards 0, so a failure tends towards a smaller value, but the
+    /// counterexample is not minimal: the shrinker may stop at a larger failing seed although a
+    /// smaller one fails too.
     uint256[] internal _seeds;
 
     /// The packed size of the value of each seed in `_seeds`. Only `setUp` uses it, while
@@ -86,42 +87,6 @@ abstract contract BothFuzzBase is Test {
         }
         _seeds[at] = seed;
         _sizes[at] = size;
-    }
-
-    /// Fills `_seeds` from the file an earlier run kept, and says whether there was one.
-    function _loadSeeds(string memory name) internal returns (bool) {
-        string memory path = _seedsPath(name);
-        if (!vm.exists(path)) {
-            return false;
-        }
-        _seeds = vm.parseJsonUintArray(vm.readFile(path), "$");
-        return true;
-    }
-
-    /// Keeps `_seeds` for the next run.
-    function _storeSeeds(string memory name) internal {
-        string memory list = "[";
-        for (uint256 i; i < _seeds.length; ++i) {
-            list = string.concat(list, i == 0 ? "" : ",", vm.toString(_seeds[i]));
-        }
-        vm.createDir("fuzz-cache/seeds", true);
-        vm.writeFile(_seedsPath(name), string.concat(list, "]"));
-        _pruneSeeds(name);
-    }
-
-    /// Removes the seed files of `name` that belong to an earlier harness, which nothing reads
-    /// again. Other test contracts keep theirs. Another run may remove the same file, so a
-    /// file that is already gone is fine.
-    function _pruneSeeds(string memory name) internal {
-        string memory prefix = string.concat("fuzz-cache/seeds/", name, ".");
-        string memory key = vm.toString(_seedsKey());
-        VmSafe.DirEntry[] memory entries = vm.readDir("fuzz-cache/seeds");
-        for (uint256 i; i < entries.length; ++i) {
-            string memory path = entries[i].path;
-            if (vm.contains(path, prefix) && !vm.contains(path, key)) {
-                _removeFile(path);
-            }
-        }
     }
 
     /// Notes that the run of `seed` has started. A run that finishes takes the note back, so one
@@ -185,22 +150,6 @@ abstract contract BothFuzzBase is Test {
         return string.concat("fuzz-cache/failures/", name, ".", vm.toString(_fingerprint));
     }
 
-    /// Where the seeds of the test contract `name` are kept, in a file named after `_seedsKey`.
-    function _seedsPath(string memory name) internal view returns (string memory) {
-        return string.concat("fuzz-cache/seeds/", name, ".", vm.toString(_seedsKey()), ".json");
-    }
-
-    /// A hash of the harness, which holds the factory, `pack` and `unpack`, of the libraries they
-    /// are in, and of the number of attempts, so a change to any of them starts from scratch. The
-    /// libraries are hashed by their deployed code, because a public function of a library runs by
-    /// `DELEGATECALL` and is not part of the code of the harness.
-    function _seedsKey() internal view returns (bytes32) {
-        return
-            keccak256(
-                abi.encodePacked(type(BothFuzzHarness).creationCode, FIXTURE_ATTEMPTS, address(Messages).codehash)
-            );
-    }
-
     /// Whether `text` is one or more decimal digits and nothing else, as `vm.toString` writes a
     /// seed. `vm.parseUint` would also take `0x` and underscores, which a note never has.
     function _isDecimal(string memory text) internal pure returns (bool) {
@@ -236,7 +185,7 @@ contract BothMessagesEncodeHeaderFuzzTest is BothFuzzBase {
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
-    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    /// The search runs every time, so the seeds always belong to the code being tested.
     ///
     /// First it runs again every seed that failed on this machine and has not passed since, so
     /// that a failure is met before the fuzzer looks for anything new, and a test that still
@@ -257,9 +206,6 @@ contract BothMessagesEncodeHeaderFuzzTest is BothFuzzBase {
                 _clearFailed(TEST_NAME, failed[i]);
             }
         }
-        if (_loadSeeds(TEST_NAME)) {
-            return;
-        }
         for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
             try _harness.fixtureMessagesEncodeHeader(seed) returns (bytes memory, uint256 size) {
                 _insertSeed(seed, size);
@@ -270,13 +216,13 @@ contract BothMessagesEncodeHeaderFuzzTest is BothFuzzBase {
         if (_seeds.length == 0) {
             revert NoAcceptedSeed("Messages.Header");
         }
-        _storeSeeds(TEST_NAME);
     }
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
     /// the run is the round trip and nothing else. `pick` is an index into the seeds, which are
-    /// ordered by size, so the shrinker, which only gets part of the way, still heads for smaller
-    /// values.
+    /// ordered by size, so the shrinker heads for smaller values. Coverage is partial, though: the
+    /// fuzzer runs a limited number of picks, so not every accepted seed is tried, and a failure
+    /// it reports is not the smallest one.
     function testFuzzRoundTrip(uint256 pick) public {
         _roundTrip(_seeds[pick % _seeds.length]);
     }
@@ -289,13 +235,20 @@ contract BothMessagesEncodeHeaderFuzzTest is BothFuzzBase {
         _markFailed(TEST_NAME, seed);
         (bytes memory fixture,) = _harness.fixtureMessagesEncodeHeader(seed);
         Messages.Header memory built = abi.decode(fixture, (Messages.Header));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
         vm.resumeGasMetering();
 
         bytes memory packed = _harness.callPackMessagesEncodeHeader(built);
         (uint256 read, Messages.Header memory unpacked) = _harness.callUnpackMessagesEncodeHeader(packed);
 
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackMessagesEncodeHeader(unpacked), packed);
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackMessagesEncodeHeader(unpacked),
+            packed,
+            string.concat(at, "packing the unpacked value gave other bytes")
+        );
 
         // An assertion that records a failure instead of reverting would get here too.
         if (!failed()) {

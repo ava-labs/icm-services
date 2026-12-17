@@ -10,17 +10,21 @@ import {
     Awkward,
     Primitives,
     RoundTrip,
+    SignedLengths,
     Sizes,
     fuzzAwkward,
     fuzzPrimitives,
+    fuzzSignedLengths,
     fuzzSizes,
     fuzzX,
     packAwkward,
     packPrimitives,
+    packSignedLengths,
     packSizes,
     packx,
     unpackAwkward,
     unpackPrimitives,
+    unpackSignedLengths,
     unpackSizes,
     unpackx,
     x
@@ -53,6 +57,18 @@ contract RoundTripFuzzHarness {
         (Sizes memory built,) = fuzzSizes(seed);
         bytes memory packed = packSizes(built);
         this.callUnpackSizes(packed);
+        return (abi.encode(built), packed.length);
+    }
+
+    /// Builds the value of `seed` and checks that it packs and unpacks, reverting if it does
+    /// not. It returns the value and the size of its packed form. It is its own call so that
+    /// the memory it uses is freed when it returns, which is what lets `setUp` try many seeds.
+    function fixtureSignedLengths(
+        uint256 seed
+    ) external view returns (bytes memory, uint256) {
+        (SignedLengths memory built,) = fuzzSignedLengths(seed);
+        bytes memory packed = packSignedLengths(built);
+        this.callUnpackSignedLengths(packed);
         return (abi.encode(built), packed.length);
     }
 
@@ -104,6 +120,18 @@ contract RoundTripFuzzHarness {
         return (abi.encode(built), packed.length);
     }
 
+    /// Builds the value of `seed` and checks that it packs and unpacks, reverting if it does
+    /// not. It returns the value and the size of its packed form. It is its own call so that
+    /// the memory it uses is freed when it returns, which is what lets `setUp` try many seeds.
+    function fixtureRoundTripSignedLengths(
+        uint256 seed
+    ) external view returns (bytes memory, uint256) {
+        (RoundTrip.SignedLengths memory built,) = RoundTrip.fuzzSignedLengths(seed);
+        bytes memory packed = RoundTrip.packSignedLengths(built);
+        this.callUnpackRoundTripSignedLengths(packed);
+        return (abi.encode(built), packed.length);
+    }
+
     /// Says what the factory builds, by a hash of the values of its first seeds. Unlike the
     /// bytecode of the harness it does not change with `pack` and `unpack`, so a seed that
     /// failed is still met after a fix, and only goes stale when the factory builds something
@@ -122,6 +150,17 @@ contract RoundTripFuzzHarness {
     function fingerprintSizes() external pure returns (bytes32 hash) {
         for (uint256 seed; seed < FINGERPRINT_SEEDS; ++seed) {
             (Sizes memory built,) = fuzzSizes(seed);
+            hash = keccak256(abi.encode(hash, built));
+        }
+    }
+
+    /// Says what the factory builds, by a hash of the values of its first seeds. Unlike the
+    /// bytecode of the harness it does not change with `pack` and `unpack`, so a seed that
+    /// failed is still met after a fix, and only goes stale when the factory builds something
+    /// else from the seed.
+    function fingerprintSignedLengths() external pure returns (bytes32 hash) {
+        for (uint256 seed; seed < FINGERPRINT_SEEDS; ++seed) {
+            (SignedLengths memory built,) = fuzzSignedLengths(seed);
             hash = keccak256(abi.encode(hash, built));
         }
     }
@@ -170,6 +209,17 @@ contract RoundTripFuzzHarness {
         }
     }
 
+    /// Says what the factory builds, by a hash of the values of its first seeds. Unlike the
+    /// bytecode of the harness it does not change with `pack` and `unpack`, so a seed that
+    /// failed is still met after a fix, and only goes stale when the factory builds something
+    /// else from the seed.
+    function fingerprintRoundTripSignedLengths() external pure returns (bytes32 hash) {
+        for (uint256 seed; seed < FINGERPRINT_SEEDS; ++seed) {
+            (RoundTrip.SignedLengths memory built,) = RoundTrip.fuzzSignedLengths(seed);
+            hash = keccak256(abi.encode(hash, built));
+        }
+    }
+
     function callPackPrimitives(
         Primitives memory value
     ) external pure returns (bytes memory) {
@@ -192,6 +242,18 @@ contract RoundTripFuzzHarness {
         bytes calldata data
     ) external pure returns (uint256, Sizes memory) {
         return unpackSizes(data);
+    }
+
+    function callPackSignedLengths(
+        SignedLengths memory value
+    ) external pure returns (bytes memory) {
+        return packSignedLengths(value);
+    }
+
+    function callUnpackSignedLengths(
+        bytes calldata data
+    ) external pure returns (uint256, SignedLengths memory) {
+        return unpackSignedLengths(data);
     }
 
     function callPackX(
@@ -240,6 +302,18 @@ contract RoundTripFuzzHarness {
         bytes calldata data
     ) external pure returns (uint256, RoundTrip.Sizes memory) {
         return RoundTrip.unpackSizes(data);
+    }
+
+    function callPackRoundTripSignedLengths(
+        RoundTrip.SignedLengths memory value
+    ) external pure returns (bytes memory) {
+        return RoundTrip.packSignedLengths(value);
+    }
+
+    function callUnpackRoundTripSignedLengths(
+        bytes calldata data
+    ) external pure returns (uint256, RoundTrip.SignedLengths memory) {
+        return RoundTrip.unpackSignedLengths(data);
     }
 }
 
@@ -558,6 +632,95 @@ contract RoundTripSizesFuzzTest is RoundTripFuzzBase {
         assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
         assertEq(
             _harness.callPackSizes(unpacked),
+            packed,
+            string.concat(at, "packing the unpacked value gave other bytes")
+        );
+        assertEq(
+            keccak256(abi.encode(unpacked)),
+            keccak256(abi.encode(built)),
+            string.concat(at, "the unpacked value is not the built one")
+        );
+
+        // An assertion that records a failure instead of reverting would get here too.
+        if (!failed()) {
+            vm.pauseGasMetering();
+            _clearFailed(TEST_NAME, seed);
+        }
+    }
+}
+
+/// Round trip test of `SignedLengths`. The value is rebuilt from its seed with gas metering
+/// paused, so the gas of the test is the gas of `pack`, `unpack` and the checks.
+contract RoundTripSignedLengthsFuzzTest is RoundTripFuzzBase {
+    string public constant TEST_NAME = "RoundTripSignedLengthsFuzzTest";
+
+    /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
+    /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
+    /// The search runs every time, so the seeds always belong to the code being tested.
+    ///
+    /// First it runs again every seed that failed on this machine and has not passed since, so
+    /// that a failure is met before the fuzzer looks for anything new, and a test that still
+    /// fails stops here with its own revert. This is `setUp` and not a test of its own because
+    /// the tests of a contract run at the same time, and a second test would see, and clear, the
+    /// notes of the runs of the first. The seeds are kept under `fuzz-cache/failures`, which is
+    /// not part of the repository, and one leaves once it passes. A seed that `pack` or `unpack`
+    /// rejects now, because the failure was fixed by rejecting the value, is not a failure any
+    /// more, so it is skipped as the search below skips it and its note is taken back.
+    function setUp() public {
+        _fingerprint = _harness.fingerprintSignedLengths();
+        uint256[] memory failed = _failedSeeds(TEST_NAME);
+        for (uint256 i; i < failed.length; ++i) {
+            try _harness.fixtureSignedLengths(failed[i]) returns (bytes memory, uint256) {
+                _roundTrip(failed[i]);
+            } catch (bytes memory reason) {
+                _skipRejection(reason);
+                _clearFailed(TEST_NAME, failed[i]);
+            }
+        }
+        for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
+            try _harness.fixtureSignedLengths(seed) returns (bytes memory, uint256 size) {
+                _insertSeed(seed, size);
+            } catch (bytes memory reason) {
+                _skipRejection(reason);
+            }
+        }
+        if (_seeds.length == 0) {
+            revert NoAcceptedSeed("SignedLengths");
+        }
+    }
+
+    /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
+    /// the run is the round trip and nothing else. `pick` is an index into the seeds, which are
+    /// ordered by size, so the shrinker heads for smaller values. Coverage is partial, though: the
+    /// fuzzer runs a limited number of picks, so not every accepted seed is tried, and a failure
+    /// it reports is not the smallest one.
+    function testFuzzRoundTrip(
+        uint256 pick
+    ) public {
+        _roundTrip(_seeds[pick % _seeds.length]);
+    }
+
+    /// The round trip of the value of `seed`. The seed is noted as failed for as long as the run
+    /// takes, so a run that reverts leaves it behind for `setUp` to run again.
+    function _roundTrip(
+        uint256 seed
+    ) internal {
+        // Rebuilding the value and keeping the note are not what is being measured.
+        vm.pauseGasMetering();
+        _markFailed(TEST_NAME, seed);
+        (bytes memory fixture,) = _harness.fixtureSignedLengths(seed);
+        SignedLengths memory built = abi.decode(fixture, (SignedLengths));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
+        vm.resumeGasMetering();
+
+        bytes memory packed = _harness.callPackSignedLengths(built);
+        (uint256 read, SignedLengths memory unpacked) = _harness.callUnpackSignedLengths(packed);
+
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackSignedLengths(unpacked),
             packed,
             string.concat(at, "packing the unpacked value gave other bytes")
         );
@@ -914,6 +1077,96 @@ contract RoundTripRoundTripSizesFuzzTest is RoundTripFuzzBase {
         assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
         assertEq(
             _harness.callPackRoundTripSizes(unpacked),
+            packed,
+            string.concat(at, "packing the unpacked value gave other bytes")
+        );
+        assertEq(
+            keccak256(abi.encode(unpacked)),
+            keccak256(abi.encode(built)),
+            string.concat(at, "the unpacked value is not the built one")
+        );
+
+        // An assertion that records a failure instead of reverting would get here too.
+        if (!failed()) {
+            vm.pauseGasMetering();
+            _clearFailed(TEST_NAME, seed);
+        }
+    }
+}
+
+/// Round trip test of `RoundTrip.SignedLengths`. The value is rebuilt from its seed with gas metering
+/// paused, so the gas of the test is the gas of `pack`, `unpack` and the checks.
+contract RoundTripRoundTripSignedLengthsFuzzTest is RoundTripFuzzBase {
+    string public constant TEST_NAME = "RoundTripRoundTripSignedLengthsFuzzTest";
+
+    /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
+    /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
+    /// The search runs every time, so the seeds always belong to the code being tested.
+    ///
+    /// First it runs again every seed that failed on this machine and has not passed since, so
+    /// that a failure is met before the fuzzer looks for anything new, and a test that still
+    /// fails stops here with its own revert. This is `setUp` and not a test of its own because
+    /// the tests of a contract run at the same time, and a second test would see, and clear, the
+    /// notes of the runs of the first. The seeds are kept under `fuzz-cache/failures`, which is
+    /// not part of the repository, and one leaves once it passes. A seed that `pack` or `unpack`
+    /// rejects now, because the failure was fixed by rejecting the value, is not a failure any
+    /// more, so it is skipped as the search below skips it and its note is taken back.
+    function setUp() public {
+        _fingerprint = _harness.fingerprintRoundTripSignedLengths();
+        uint256[] memory failed = _failedSeeds(TEST_NAME);
+        for (uint256 i; i < failed.length; ++i) {
+            try _harness.fixtureRoundTripSignedLengths(failed[i]) returns (bytes memory, uint256) {
+                _roundTrip(failed[i]);
+            } catch (bytes memory reason) {
+                _skipRejection(reason);
+                _clearFailed(TEST_NAME, failed[i]);
+            }
+        }
+        for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
+            try _harness.fixtureRoundTripSignedLengths(seed) returns (bytes memory, uint256 size) {
+                _insertSeed(seed, size);
+            } catch (bytes memory reason) {
+                _skipRejection(reason);
+            }
+        }
+        if (_seeds.length == 0) {
+            revert NoAcceptedSeed("RoundTrip.SignedLengths");
+        }
+    }
+
+    /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
+    /// the run is the round trip and nothing else. `pick` is an index into the seeds, which are
+    /// ordered by size, so the shrinker heads for smaller values. Coverage is partial, though: the
+    /// fuzzer runs a limited number of picks, so not every accepted seed is tried, and a failure
+    /// it reports is not the smallest one.
+    function testFuzzRoundTrip(
+        uint256 pick
+    ) public {
+        _roundTrip(_seeds[pick % _seeds.length]);
+    }
+
+    /// The round trip of the value of `seed`. The seed is noted as failed for as long as the run
+    /// takes, so a run that reverts leaves it behind for `setUp` to run again.
+    function _roundTrip(
+        uint256 seed
+    ) internal {
+        // Rebuilding the value and keeping the note are not what is being measured.
+        vm.pauseGasMetering();
+        _markFailed(TEST_NAME, seed);
+        (bytes memory fixture,) = _harness.fixtureRoundTripSignedLengths(seed);
+        RoundTrip.SignedLengths memory built = abi.decode(fixture, (RoundTrip.SignedLengths));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
+        vm.resumeGasMetering();
+
+        bytes memory packed = _harness.callPackRoundTripSignedLengths(built);
+        (uint256 read, RoundTrip.SignedLengths memory unpacked) =
+            _harness.callUnpackRoundTripSignedLengths(packed);
+
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackRoundTripSignedLengths(unpacked),
             packed,
             string.concat(at, "packing the unpacked value gave other bytes")
         );

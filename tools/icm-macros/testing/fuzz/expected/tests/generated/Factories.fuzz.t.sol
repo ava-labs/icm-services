@@ -349,8 +349,9 @@ abstract contract FactoriesFuzzBase is Test {
     FactoriesFuzzHarness internal _harness = new FactoriesFuzzHarness();
 
     /// The seeds that gave a value `setUp` found accepted, smallest packed value first. The
-    /// fuzzer shrinks `pick` towards 0, so a failure tends towards a smaller value, though the
-    /// shrinker does not always get to the smallest.
+    /// fuzzer shrinks `pick` towards 0, so a failure tends towards a smaller value, but the
+    /// counterexample is not minimal: the shrinker may stop at a larger failing seed although a
+    /// smaller one fails too.
     uint256[] internal _seeds;
 
     /// The packed size of the value of each seed in `_seeds`. Only `setUp` uses it, while
@@ -376,42 +377,6 @@ abstract contract FactoriesFuzzBase is Test {
         }
         _seeds[at] = seed;
         _sizes[at] = size;
-    }
-
-    /// Fills `_seeds` from the file an earlier run kept, and says whether there was one.
-    function _loadSeeds(string memory name) internal returns (bool) {
-        string memory path = _seedsPath(name);
-        if (!vm.exists(path)) {
-            return false;
-        }
-        _seeds = vm.parseJsonUintArray(vm.readFile(path), "$");
-        return true;
-    }
-
-    /// Keeps `_seeds` for the next run.
-    function _storeSeeds(string memory name) internal {
-        string memory list = "[";
-        for (uint256 i; i < _seeds.length; ++i) {
-            list = string.concat(list, i == 0 ? "" : ",", vm.toString(_seeds[i]));
-        }
-        vm.createDir("fuzz-cache/seeds", true);
-        vm.writeFile(_seedsPath(name), string.concat(list, "]"));
-        _pruneSeeds(name);
-    }
-
-    /// Removes the seed files of `name` that belong to an earlier harness, which nothing reads
-    /// again. Other test contracts keep theirs. Another run may remove the same file, so a
-    /// file that is already gone is fine.
-    function _pruneSeeds(string memory name) internal {
-        string memory prefix = string.concat("fuzz-cache/seeds/", name, ".");
-        string memory key = vm.toString(_seedsKey());
-        VmSafe.DirEntry[] memory entries = vm.readDir("fuzz-cache/seeds");
-        for (uint256 i; i < entries.length; ++i) {
-            string memory path = entries[i].path;
-            if (vm.contains(path, prefix) && !vm.contains(path, key)) {
-                _removeFile(path);
-            }
-        }
     }
 
     /// Notes that the run of `seed` has started. A run that finishes takes the note back, so one
@@ -475,26 +440,6 @@ abstract contract FactoriesFuzzBase is Test {
         return string.concat("fuzz-cache/failures/", name, ".", vm.toString(_fingerprint));
     }
 
-    /// Where the seeds of the test contract `name` are kept, in a file named after `_seedsKey`.
-    function _seedsPath(string memory name) internal view returns (string memory) {
-        return string.concat("fuzz-cache/seeds/", name, ".", vm.toString(_seedsKey()), ".json");
-    }
-
-    /// A hash of the harness, which holds the factory, `pack` and `unpack`, of the libraries they
-    /// are in, and of the number of attempts, so a change to any of them starts from scratch. The
-    /// libraries are hashed by their deployed code, because a public function of a library runs by
-    /// `DELEGATECALL` and is not part of the code of the harness.
-    function _seedsKey() internal view returns (bytes32) {
-        return keccak256(
-            abi.encodePacked(
-                type(FactoriesFuzzHarness).creationCode,
-                FIXTURE_ATTEMPTS,
-                address(Merged).codehash,
-                address(Wire).codehash
-            )
-        );
-    }
-
     /// Whether `text` is one or more decimal digits and nothing else, as `vm.toString` writes a
     /// seed. `vm.parseUint` would also take `0x` and underscores, which a note never has.
     function _isDecimal(string memory text) internal pure returns (bool) {
@@ -530,7 +475,7 @@ contract FactoriesPrimitivesFuzzTest is FactoriesFuzzBase {
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
-    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    /// The search runs every time, so the seeds always belong to the code being tested.
     ///
     /// First it runs again every seed that failed on this machine and has not passed since, so
     /// that a failure is met before the fuzzer looks for anything new, and a test that still
@@ -551,9 +496,6 @@ contract FactoriesPrimitivesFuzzTest is FactoriesFuzzBase {
                 _clearFailed(TEST_NAME, failed[i]);
             }
         }
-        if (_loadSeeds(TEST_NAME)) {
-            return;
-        }
         for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
             try _harness.fixturePrimitives(seed) returns (bytes memory, uint256 size) {
                 _insertSeed(seed, size);
@@ -564,13 +506,13 @@ contract FactoriesPrimitivesFuzzTest is FactoriesFuzzBase {
         if (_seeds.length == 0) {
             revert NoAcceptedSeed("Primitives");
         }
-        _storeSeeds(TEST_NAME);
     }
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
     /// the run is the round trip and nothing else. `pick` is an index into the seeds, which are
-    /// ordered by size, so the shrinker, which only gets part of the way, still heads for smaller
-    /// values.
+    /// ordered by size, so the shrinker heads for smaller values. Coverage is partial, though: the
+    /// fuzzer runs a limited number of picks, so not every accepted seed is tried, and a failure
+    /// it reports is not the smallest one.
     function testFuzzRoundTrip(uint256 pick) public {
         _roundTrip(_seeds[pick % _seeds.length]);
     }
@@ -583,14 +525,25 @@ contract FactoriesPrimitivesFuzzTest is FactoriesFuzzBase {
         _markFailed(TEST_NAME, seed);
         (bytes memory fixture,) = _harness.fixturePrimitives(seed);
         Primitives memory built = abi.decode(fixture, (Primitives));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
         vm.resumeGasMetering();
 
         bytes memory packed = _harness.callPackPrimitives(built);
         (uint256 read, Primitives memory unpacked) = _harness.callUnpackPrimitives(packed);
 
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackPrimitives(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackPrimitives(unpacked),
+            packed,
+            string.concat(at, "packing the unpacked value gave other bytes")
+        );
+        assertEq(
+            keccak256(abi.encode(unpacked)),
+            keccak256(abi.encode(built)),
+            string.concat(at, "the unpacked value is not the built one")
+        );
 
         // An assertion that records a failure instead of reverting would get here too.
         if (!failed()) {
@@ -607,7 +560,7 @@ contract FactoriesSizesFuzzTest is FactoriesFuzzBase {
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
-    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    /// The search runs every time, so the seeds always belong to the code being tested.
     ///
     /// First it runs again every seed that failed on this machine and has not passed since, so
     /// that a failure is met before the fuzzer looks for anything new, and a test that still
@@ -628,9 +581,6 @@ contract FactoriesSizesFuzzTest is FactoriesFuzzBase {
                 _clearFailed(TEST_NAME, failed[i]);
             }
         }
-        if (_loadSeeds(TEST_NAME)) {
-            return;
-        }
         for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
             try _harness.fixtureSizes(seed) returns (bytes memory, uint256 size) {
                 _insertSeed(seed, size);
@@ -641,13 +591,13 @@ contract FactoriesSizesFuzzTest is FactoriesFuzzBase {
         if (_seeds.length == 0) {
             revert NoAcceptedSeed("Sizes");
         }
-        _storeSeeds(TEST_NAME);
     }
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
     /// the run is the round trip and nothing else. `pick` is an index into the seeds, which are
-    /// ordered by size, so the shrinker, which only gets part of the way, still heads for smaller
-    /// values.
+    /// ordered by size, so the shrinker heads for smaller values. Coverage is partial, though: the
+    /// fuzzer runs a limited number of picks, so not every accepted seed is tried, and a failure
+    /// it reports is not the smallest one.
     function testFuzzRoundTrip(uint256 pick) public {
         _roundTrip(_seeds[pick % _seeds.length]);
     }
@@ -660,14 +610,23 @@ contract FactoriesSizesFuzzTest is FactoriesFuzzBase {
         _markFailed(TEST_NAME, seed);
         (bytes memory fixture,) = _harness.fixtureSizes(seed);
         Sizes memory built = abi.decode(fixture, (Sizes));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
         vm.resumeGasMetering();
 
         bytes memory packed = _harness.callPackSizes(built);
         (uint256 read, Sizes memory unpacked) = _harness.callUnpackSizes(packed);
 
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackSizes(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackSizes(unpacked), packed, string.concat(at, "packing the unpacked value gave other bytes")
+        );
+        assertEq(
+            keccak256(abi.encode(unpacked)),
+            keccak256(abi.encode(built)),
+            string.concat(at, "the unpacked value is not the built one")
+        );
 
         // An assertion that records a failure instead of reverting would get here too.
         if (!failed()) {
@@ -684,7 +643,7 @@ contract FactoriesNestedFuzzTest is FactoriesFuzzBase {
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
-    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    /// The search runs every time, so the seeds always belong to the code being tested.
     ///
     /// First it runs again every seed that failed on this machine and has not passed since, so
     /// that a failure is met before the fuzzer looks for anything new, and a test that still
@@ -705,9 +664,6 @@ contract FactoriesNestedFuzzTest is FactoriesFuzzBase {
                 _clearFailed(TEST_NAME, failed[i]);
             }
         }
-        if (_loadSeeds(TEST_NAME)) {
-            return;
-        }
         for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
             try _harness.fixtureNested(seed) returns (bytes memory, uint256 size) {
                 _insertSeed(seed, size);
@@ -718,13 +674,13 @@ contract FactoriesNestedFuzzTest is FactoriesFuzzBase {
         if (_seeds.length == 0) {
             revert NoAcceptedSeed("Nested");
         }
-        _storeSeeds(TEST_NAME);
     }
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
     /// the run is the round trip and nothing else. `pick` is an index into the seeds, which are
-    /// ordered by size, so the shrinker, which only gets part of the way, still heads for smaller
-    /// values.
+    /// ordered by size, so the shrinker heads for smaller values. Coverage is partial, though: the
+    /// fuzzer runs a limited number of picks, so not every accepted seed is tried, and a failure
+    /// it reports is not the smallest one.
     function testFuzzRoundTrip(uint256 pick) public {
         _roundTrip(_seeds[pick % _seeds.length]);
     }
@@ -737,14 +693,23 @@ contract FactoriesNestedFuzzTest is FactoriesFuzzBase {
         _markFailed(TEST_NAME, seed);
         (bytes memory fixture,) = _harness.fixtureNested(seed);
         Nested memory built = abi.decode(fixture, (Nested));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
         vm.resumeGasMetering();
 
         bytes memory packed = _harness.callPackNested(built);
         (uint256 read, Nested memory unpacked) = _harness.callUnpackNested(packed);
 
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackNested(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackNested(unpacked), packed, string.concat(at, "packing the unpacked value gave other bytes")
+        );
+        assertEq(
+            keccak256(abi.encode(unpacked)),
+            keccak256(abi.encode(built)),
+            string.concat(at, "the unpacked value is not the built one")
+        );
 
         // An assertion that records a failure instead of reverting would get here too.
         if (!failed()) {
@@ -761,7 +726,7 @@ contract FactoriesWithCustomFuzzTest is FactoriesFuzzBase {
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
-    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    /// The search runs every time, so the seeds always belong to the code being tested.
     ///
     /// First it runs again every seed that failed on this machine and has not passed since, so
     /// that a failure is met before the fuzzer looks for anything new, and a test that still
@@ -782,9 +747,6 @@ contract FactoriesWithCustomFuzzTest is FactoriesFuzzBase {
                 _clearFailed(TEST_NAME, failed[i]);
             }
         }
-        if (_loadSeeds(TEST_NAME)) {
-            return;
-        }
         for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
             try _harness.fixtureWithCustom(seed) returns (bytes memory, uint256 size) {
                 _insertSeed(seed, size);
@@ -795,13 +757,13 @@ contract FactoriesWithCustomFuzzTest is FactoriesFuzzBase {
         if (_seeds.length == 0) {
             revert NoAcceptedSeed("WithCustom");
         }
-        _storeSeeds(TEST_NAME);
     }
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
     /// the run is the round trip and nothing else. `pick` is an index into the seeds, which are
-    /// ordered by size, so the shrinker, which only gets part of the way, still heads for smaller
-    /// values.
+    /// ordered by size, so the shrinker heads for smaller values. Coverage is partial, though: the
+    /// fuzzer runs a limited number of picks, so not every accepted seed is tried, and a failure
+    /// it reports is not the smallest one.
     function testFuzzRoundTrip(uint256 pick) public {
         _roundTrip(_seeds[pick % _seeds.length]);
     }
@@ -814,13 +776,20 @@ contract FactoriesWithCustomFuzzTest is FactoriesFuzzBase {
         _markFailed(TEST_NAME, seed);
         (bytes memory fixture,) = _harness.fixtureWithCustom(seed);
         WithCustom memory built = abi.decode(fixture, (WithCustom));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
         vm.resumeGasMetering();
 
         bytes memory packed = _harness.callPackWithCustom(built);
         (uint256 read, WithCustom memory unpacked) = _harness.callUnpackWithCustom(packed);
 
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackWithCustom(unpacked), packed);
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackWithCustom(unpacked),
+            packed,
+            string.concat(at, "packing the unpacked value gave other bytes")
+        );
 
         // An assertion that records a failure instead of reverting would get here too.
         if (!failed()) {
@@ -837,7 +806,7 @@ contract FactoriesHoldsOpaqueFuzzTest is FactoriesFuzzBase {
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
-    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    /// The search runs every time, so the seeds always belong to the code being tested.
     ///
     /// First it runs again every seed that failed on this machine and has not passed since, so
     /// that a failure is met before the fuzzer looks for anything new, and a test that still
@@ -858,9 +827,6 @@ contract FactoriesHoldsOpaqueFuzzTest is FactoriesFuzzBase {
                 _clearFailed(TEST_NAME, failed[i]);
             }
         }
-        if (_loadSeeds(TEST_NAME)) {
-            return;
-        }
         for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
             try _harness.fixtureHoldsOpaque(seed) returns (bytes memory, uint256 size) {
                 _insertSeed(seed, size);
@@ -871,13 +837,13 @@ contract FactoriesHoldsOpaqueFuzzTest is FactoriesFuzzBase {
         if (_seeds.length == 0) {
             revert NoAcceptedSeed("HoldsOpaque");
         }
-        _storeSeeds(TEST_NAME);
     }
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
     /// the run is the round trip and nothing else. `pick` is an index into the seeds, which are
-    /// ordered by size, so the shrinker, which only gets part of the way, still heads for smaller
-    /// values.
+    /// ordered by size, so the shrinker heads for smaller values. Coverage is partial, though: the
+    /// fuzzer runs a limited number of picks, so not every accepted seed is tried, and a failure
+    /// it reports is not the smallest one.
     function testFuzzRoundTrip(uint256 pick) public {
         _roundTrip(_seeds[pick % _seeds.length]);
     }
@@ -890,14 +856,25 @@ contract FactoriesHoldsOpaqueFuzzTest is FactoriesFuzzBase {
         _markFailed(TEST_NAME, seed);
         (bytes memory fixture,) = _harness.fixtureHoldsOpaque(seed);
         HoldsOpaque memory built = abi.decode(fixture, (HoldsOpaque));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
         vm.resumeGasMetering();
 
         bytes memory packed = _harness.callPackHoldsOpaque(built);
         (uint256 read, HoldsOpaque memory unpacked) = _harness.callUnpackHoldsOpaque(packed);
 
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackHoldsOpaque(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackHoldsOpaque(unpacked),
+            packed,
+            string.concat(at, "packing the unpacked value gave other bytes")
+        );
+        assertEq(
+            keccak256(abi.encode(unpacked)),
+            keccak256(abi.encode(built)),
+            string.concat(at, "the unpacked value is not the built one")
+        );
 
         // An assertion that records a failure instead of reverting would get here too.
         if (!failed()) {
@@ -914,7 +891,7 @@ contract FactoriesWireHeaderFuzzTest is FactoriesFuzzBase {
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
-    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    /// The search runs every time, so the seeds always belong to the code being tested.
     ///
     /// First it runs again every seed that failed on this machine and has not passed since, so
     /// that a failure is met before the fuzzer looks for anything new, and a test that still
@@ -935,9 +912,6 @@ contract FactoriesWireHeaderFuzzTest is FactoriesFuzzBase {
                 _clearFailed(TEST_NAME, failed[i]);
             }
         }
-        if (_loadSeeds(TEST_NAME)) {
-            return;
-        }
         for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
             try _harness.fixtureWireHeader(seed) returns (bytes memory, uint256 size) {
                 _insertSeed(seed, size);
@@ -948,13 +922,13 @@ contract FactoriesWireHeaderFuzzTest is FactoriesFuzzBase {
         if (_seeds.length == 0) {
             revert NoAcceptedSeed("Wire.Header");
         }
-        _storeSeeds(TEST_NAME);
     }
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
     /// the run is the round trip and nothing else. `pick` is an index into the seeds, which are
-    /// ordered by size, so the shrinker, which only gets part of the way, still heads for smaller
-    /// values.
+    /// ordered by size, so the shrinker heads for smaller values. Coverage is partial, though: the
+    /// fuzzer runs a limited number of picks, so not every accepted seed is tried, and a failure
+    /// it reports is not the smallest one.
     function testFuzzRoundTrip(uint256 pick) public {
         _roundTrip(_seeds[pick % _seeds.length]);
     }
@@ -967,14 +941,25 @@ contract FactoriesWireHeaderFuzzTest is FactoriesFuzzBase {
         _markFailed(TEST_NAME, seed);
         (bytes memory fixture,) = _harness.fixtureWireHeader(seed);
         Wire.Header memory built = abi.decode(fixture, (Wire.Header));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
         vm.resumeGasMetering();
 
         bytes memory packed = _harness.callPackWireHeader(built);
         (uint256 read, Wire.Header memory unpacked) = _harness.callUnpackWireHeader(packed);
 
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackWireHeader(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackWireHeader(unpacked),
+            packed,
+            string.concat(at, "packing the unpacked value gave other bytes")
+        );
+        assertEq(
+            keccak256(abi.encode(unpacked)),
+            keccak256(abi.encode(built)),
+            string.concat(at, "the unpacked value is not the built one")
+        );
 
         // An assertion that records a failure instead of reverting would get here too.
         if (!failed()) {
@@ -991,7 +976,7 @@ contract FactoriesFileLevelFuzzTest is FactoriesFuzzBase {
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
-    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    /// The search runs every time, so the seeds always belong to the code being tested.
     ///
     /// First it runs again every seed that failed on this machine and has not passed since, so
     /// that a failure is met before the fuzzer looks for anything new, and a test that still
@@ -1012,9 +997,6 @@ contract FactoriesFileLevelFuzzTest is FactoriesFuzzBase {
                 _clearFailed(TEST_NAME, failed[i]);
             }
         }
-        if (_loadSeeds(TEST_NAME)) {
-            return;
-        }
         for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
             try _harness.fixtureFileLevel(seed) returns (bytes memory, uint256 size) {
                 _insertSeed(seed, size);
@@ -1025,13 +1007,13 @@ contract FactoriesFileLevelFuzzTest is FactoriesFuzzBase {
         if (_seeds.length == 0) {
             revert NoAcceptedSeed("FileLevel");
         }
-        _storeSeeds(TEST_NAME);
     }
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
     /// the run is the round trip and nothing else. `pick` is an index into the seeds, which are
-    /// ordered by size, so the shrinker, which only gets part of the way, still heads for smaller
-    /// values.
+    /// ordered by size, so the shrinker heads for smaller values. Coverage is partial, though: the
+    /// fuzzer runs a limited number of picks, so not every accepted seed is tried, and a failure
+    /// it reports is not the smallest one.
     function testFuzzRoundTrip(uint256 pick) public {
         _roundTrip(_seeds[pick % _seeds.length]);
     }
@@ -1044,14 +1026,25 @@ contract FactoriesFileLevelFuzzTest is FactoriesFuzzBase {
         _markFailed(TEST_NAME, seed);
         (bytes memory fixture,) = _harness.fixtureFileLevel(seed);
         FileLevel memory built = abi.decode(fixture, (FileLevel));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
         vm.resumeGasMetering();
 
         bytes memory packed = _harness.callPackFileLevel(built);
         (uint256 read, FileLevel memory unpacked) = _harness.callUnpackFileLevel(packed);
 
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackFileLevel(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackFileLevel(unpacked),
+            packed,
+            string.concat(at, "packing the unpacked value gave other bytes")
+        );
+        assertEq(
+            keccak256(abi.encode(unpacked)),
+            keccak256(abi.encode(built)),
+            string.concat(at, "the unpacked value is not the built one")
+        );
 
         // An assertion that records a failure instead of reverting would get here too.
         if (!failed()) {
@@ -1068,7 +1061,7 @@ contract FactoriesShadowedLengthFuzzTest is FactoriesFuzzBase {
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
-    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    /// The search runs every time, so the seeds always belong to the code being tested.
     ///
     /// First it runs again every seed that failed on this machine and has not passed since, so
     /// that a failure is met before the fuzzer looks for anything new, and a test that still
@@ -1089,9 +1082,6 @@ contract FactoriesShadowedLengthFuzzTest is FactoriesFuzzBase {
                 _clearFailed(TEST_NAME, failed[i]);
             }
         }
-        if (_loadSeeds(TEST_NAME)) {
-            return;
-        }
         for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
             try _harness.fixtureShadowedLength(seed) returns (bytes memory, uint256 size) {
                 _insertSeed(seed, size);
@@ -1102,13 +1092,13 @@ contract FactoriesShadowedLengthFuzzTest is FactoriesFuzzBase {
         if (_seeds.length == 0) {
             revert NoAcceptedSeed("ShadowedLength");
         }
-        _storeSeeds(TEST_NAME);
     }
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
     /// the run is the round trip and nothing else. `pick` is an index into the seeds, which are
-    /// ordered by size, so the shrinker, which only gets part of the way, still heads for smaller
-    /// values.
+    /// ordered by size, so the shrinker heads for smaller values. Coverage is partial, though: the
+    /// fuzzer runs a limited number of picks, so not every accepted seed is tried, and a failure
+    /// it reports is not the smallest one.
     function testFuzzRoundTrip(uint256 pick) public {
         _roundTrip(_seeds[pick % _seeds.length]);
     }
@@ -1121,14 +1111,25 @@ contract FactoriesShadowedLengthFuzzTest is FactoriesFuzzBase {
         _markFailed(TEST_NAME, seed);
         (bytes memory fixture,) = _harness.fixtureShadowedLength(seed);
         ShadowedLength memory built = abi.decode(fixture, (ShadowedLength));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
         vm.resumeGasMetering();
 
         bytes memory packed = _harness.callPackShadowedLength(built);
         (uint256 read, ShadowedLength memory unpacked) = _harness.callUnpackShadowedLength(packed);
 
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackShadowedLength(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackShadowedLength(unpacked),
+            packed,
+            string.concat(at, "packing the unpacked value gave other bytes")
+        );
+        assertEq(
+            keccak256(abi.encode(unpacked)),
+            keccak256(abi.encode(built)),
+            string.concat(at, "the unpacked value is not the built one")
+        );
 
         // An assertion that records a failure instead of reverting would get here too.
         if (!failed()) {
@@ -1145,7 +1146,7 @@ contract FactoriesMergedLeftPairFuzzTest is FactoriesFuzzBase {
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
-    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    /// The search runs every time, so the seeds always belong to the code being tested.
     ///
     /// First it runs again every seed that failed on this machine and has not passed since, so
     /// that a failure is met before the fuzzer looks for anything new, and a test that still
@@ -1166,9 +1167,6 @@ contract FactoriesMergedLeftPairFuzzTest is FactoriesFuzzBase {
                 _clearFailed(TEST_NAME, failed[i]);
             }
         }
-        if (_loadSeeds(TEST_NAME)) {
-            return;
-        }
         for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
             try _harness.fixtureMergedLeftPair(seed) returns (bytes memory, uint256 size) {
                 _insertSeed(seed, size);
@@ -1179,13 +1177,13 @@ contract FactoriesMergedLeftPairFuzzTest is FactoriesFuzzBase {
         if (_seeds.length == 0) {
             revert NoAcceptedSeed("Left.Pair");
         }
-        _storeSeeds(TEST_NAME);
     }
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
     /// the run is the round trip and nothing else. `pick` is an index into the seeds, which are
-    /// ordered by size, so the shrinker, which only gets part of the way, still heads for smaller
-    /// values.
+    /// ordered by size, so the shrinker heads for smaller values. Coverage is partial, though: the
+    /// fuzzer runs a limited number of picks, so not every accepted seed is tried, and a failure
+    /// it reports is not the smallest one.
     function testFuzzRoundTrip(uint256 pick) public {
         _roundTrip(_seeds[pick % _seeds.length]);
     }
@@ -1198,14 +1196,25 @@ contract FactoriesMergedLeftPairFuzzTest is FactoriesFuzzBase {
         _markFailed(TEST_NAME, seed);
         (bytes memory fixture,) = _harness.fixtureMergedLeftPair(seed);
         Left.Pair memory built = abi.decode(fixture, (Left.Pair));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
         vm.resumeGasMetering();
 
         bytes memory packed = _harness.callPackMergedLeftPair(built);
         (uint256 read, Left.Pair memory unpacked) = _harness.callUnpackMergedLeftPair(packed);
 
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackMergedLeftPair(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackMergedLeftPair(unpacked),
+            packed,
+            string.concat(at, "packing the unpacked value gave other bytes")
+        );
+        assertEq(
+            keccak256(abi.encode(unpacked)),
+            keccak256(abi.encode(built)),
+            string.concat(at, "the unpacked value is not the built one")
+        );
 
         // An assertion that records a failure instead of reverting would get here too.
         if (!failed()) {
@@ -1222,7 +1231,7 @@ contract FactoriesMergedRightPairFuzzTest is FactoriesFuzzBase {
 
     /// Keeps the seeds whose value packing and unpacking accept, so a test only ever runs on a
     /// value that is accepted. A struct with none is a failure, since nothing would be profiled.
-    /// The seeds are kept for the next run, unless the code that decides them has changed.
+    /// The search runs every time, so the seeds always belong to the code being tested.
     ///
     /// First it runs again every seed that failed on this machine and has not passed since, so
     /// that a failure is met before the fuzzer looks for anything new, and a test that still
@@ -1243,9 +1252,6 @@ contract FactoriesMergedRightPairFuzzTest is FactoriesFuzzBase {
                 _clearFailed(TEST_NAME, failed[i]);
             }
         }
-        if (_loadSeeds(TEST_NAME)) {
-            return;
-        }
         for (uint256 seed; seed < FIXTURE_ATTEMPTS; ++seed) {
             try _harness.fixtureMergedRightPair(seed) returns (bytes memory, uint256 size) {
                 _insertSeed(seed, size);
@@ -1256,13 +1262,13 @@ contract FactoriesMergedRightPairFuzzTest is FactoriesFuzzBase {
         if (_seeds.length == 0) {
             revert NoAcceptedSeed("Right.Pair");
         }
-        _storeSeeds(TEST_NAME);
     }
 
     /// The fuzzer picks one of the seeds that `setUp` found accepted, so nothing is discarded and
     /// the run is the round trip and nothing else. `pick` is an index into the seeds, which are
-    /// ordered by size, so the shrinker, which only gets part of the way, still heads for smaller
-    /// values.
+    /// ordered by size, so the shrinker heads for smaller values. Coverage is partial, though: the
+    /// fuzzer runs a limited number of picks, so not every accepted seed is tried, and a failure
+    /// it reports is not the smallest one.
     function testFuzzRoundTrip(uint256 pick) public {
         _roundTrip(_seeds[pick % _seeds.length]);
     }
@@ -1275,14 +1281,25 @@ contract FactoriesMergedRightPairFuzzTest is FactoriesFuzzBase {
         _markFailed(TEST_NAME, seed);
         (bytes memory fixture,) = _harness.fixtureMergedRightPair(seed);
         Right.Pair memory built = abi.decode(fixture, (Right.Pair));
+        // Says which seed failed, whether the run is the fuzzer's or `setUp` running a kept one
+        // again. It is built here so that its gas is not counted.
+        string memory at = string.concat("seed ", vm.toString(seed), ": ");
         vm.resumeGasMetering();
 
         bytes memory packed = _harness.callPackMergedRightPair(built);
         (uint256 read, Right.Pair memory unpacked) = _harness.callUnpackMergedRightPair(packed);
 
-        assertEq(read, packed.length);
-        assertEq(_harness.callPackMergedRightPair(unpacked), packed);
-        assertEq(keccak256(abi.encode(unpacked)), keccak256(abi.encode(built)));
+        assertEq(read, packed.length, string.concat(at, "unpack did not read every byte"));
+        assertEq(
+            _harness.callPackMergedRightPair(unpacked),
+            packed,
+            string.concat(at, "packing the unpacked value gave other bytes")
+        );
+        assertEq(
+            keccak256(abi.encode(unpacked)),
+            keccak256(abi.encode(built)),
+            string.concat(at, "the unpacked value is not the built one")
+        );
 
         // An assertion that records a failure instead of reverting would get here too.
         if (!failed()) {
