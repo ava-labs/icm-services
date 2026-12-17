@@ -283,19 +283,8 @@ func (n *AppRequestNetwork) TrackSubnet(ctx context.Context, subnetID ids.ID) {
 
 func (n *AppRequestNetwork) startUpdateTrackedValidators(ctx context.Context) {
 	// Fetch validators immediately when called, then refresh every validatorRefreshPeriod
-	n.updateTrackedValidatorSets(ctx)
-	ticker := time.NewTicker(n.validatorRefreshPeriod)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ticker.C:
-			n.updateTrackedValidatorSets(ctx)
-		case <-ctx.Done():
-			n.logger.Info("Stopping updating validator process...")
-			return
-		}
-	}
+	utils.RunPeriodically(ctx, n.validatorRefreshPeriod, n.updateTrackedValidatorSets)
+	n.logger.Info("Stopping updating validator process...")
 }
 
 // getAllSubnets returns the tracked subnets plus the primary network.
