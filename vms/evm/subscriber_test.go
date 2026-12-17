@@ -5,7 +5,10 @@ package evm
 
 import (
 	"context"
+	"math"
 	"math/big"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -35,6 +38,9 @@ type subscriberClientStub struct {
 	// onSubscribe, if set, is called by SubscribeFilterLogs with the subscription's channel, so
 	// that a test can deliver logs as soon as the subscription opens.
 	onSubscribe func(ch chan<- types.Log)
+	// rangeQueries records the [FromBlock, ToBlock] of each FilterLogs call by block range.
+	rangeQueriesLock sync.Mutex
+	rangeQueries     [][2]uint64
 }
 
 func (c *subscriberClientStub) BlockNumber(ctx context.Context) (uint64, error) {
@@ -52,6 +58,11 @@ func (c *subscriberClientStub) BlockHeaderByNumber(ctx context.Context, number *
 
 func (c *subscriberClientStub) FilterLogs(ctx context.Context, q ethereum.FilterQuery) ([]types.Log, error) {
 	c.numFilterLogCalls.Add(1)
+	if q.BlockHash == nil {
+		c.rangeQueriesLock.Lock()
+		c.rangeQueries = append(c.rangeQueries, [2]uint64{q.FromBlock.Uint64(), q.ToBlock.Uint64()})
+		c.rangeQueriesLock.Unlock()
+	}
 	matching := []types.Log{}
 	for _, log := range c.logs {
 		if q.BlockHash != nil {
@@ -65,6 +76,13 @@ func (c *subscriberClientStub) FilterLogs(ctx context.Context, q ethereum.Filter
 		}
 	}
 	return matching, nil
+}
+
+// recordedRangeQueries returns the [FromBlock, ToBlock] of every FilterLogs call by block range so far.
+func (c *subscriberClientStub) recordedRangeQueries() [][2]uint64 {
+	c.rangeQueriesLock.Lock()
+	defer c.rangeQueriesLock.Unlock()
+	return slices.Clone(c.rangeQueries)
 }
 
 func (c *subscriberClientStub) SubscribeFilterLogs(
@@ -91,16 +109,22 @@ func stubLog(blockNumber uint64, index uint) types.Log {
 // testStartingHeight is the first block the subscribers under test account for.
 const testStartingHeight = 1
 
+// testMaxBlocksPerRequest is the catch-up range limit of the subscribers under test, unless a test
+// sets its own.
+const testMaxBlocksPerRequest = 200
+
 func makeSubscriberWithMockEthClient(t *testing.T, errChan chan error) (*Subscriber, *subscriberClientStub) {
 	stubRPCClient := &subscriberClientStub{}
-	subscriber := NewSubscriber(
+	subscriber, err := NewSubscriber(
 		logging.NoLog{},
 		stubRPCClient,
 		stubRPCClient,
 		errChan,
 		EventFilter{Topics: [][]common.Hash{{warp.WarpABI.Events["SendWarpMessage"].ID}}},
 		testStartingHeight,
+		testMaxBlocksPerRequest,
 	)
+	require.NoError(t, err)
 
 	return subscriber, stubRPCClient
 }
@@ -108,18 +132,34 @@ func makeSubscriberWithMockEthClient(t *testing.T, errChan chan error) (*Subscri
 // A starting height of 0 must not wrap the highest dispatched block around to
 // MaxUint64, which would make every live block look already dispatched.
 func TestNewSubscriberStartingHeightZero(t *testing.T) {
-	subscriber := NewSubscriber(
+	subscriber, err := NewSubscriber(
 		logging.NoLog{},
 		&subscriberClientStub{},
 		&subscriberClientStub{},
 		make(chan error, 1),
 		EventFilter{},
 		0,
+		testMaxBlocksPerRequest,
 	)
+	require.NoError(t, err)
 	require.Equal(t, uint64(0), subscriber.highestDispatchedBlock)
 	// Genesis counts as dispatched, so the first live block's range starts at 1.
 	require.Equal(t, uint64(1), subscriber.dispatchLiveBlock(5))
 	require.Equal(t, uint64(5), subscriber.highestDispatchedBlock)
+}
+
+// A limit of 0 would never advance catch-up, so the constructor rejects it.
+func TestNewSubscriberRejectsZeroMaxBlocksPerRequest(t *testing.T) {
+	_, err := NewSubscriber(
+		logging.NoLog{},
+		&subscriberClientStub{},
+		&subscriberClientStub{},
+		make(chan error, 1),
+		EventFilter{},
+		testStartingHeight,
+		0,
+	)
+	require.ErrorIs(t, err, errZeroMaxBlocksPerRequest)
 }
 
 func TestProcessFromHeight(t *testing.T) {
@@ -191,7 +231,7 @@ func TestProcessFromHeight(t *testing.T) {
 				if span > strictTailBlocks {
 					expectedHeaderCalls = strictTailBlocks
 					rangeSpan := span - strictTailBlocks
-					expectedFilterLogCalls = (rangeSpan + MaxBlocksPerRequest - 1) / MaxBlocksPerRequest
+					expectedFilterLogCalls = (rangeSpan + testMaxBlocksPerRequest - 1) / testMaxBlocksPerRequest
 				} else {
 					expectedHeaderCalls = span
 				}
@@ -214,6 +254,48 @@ func TestProcessFromHeight(t *testing.T) {
 			require.Zero(t, len(subscriberUnderTest.ICMBlocks()))
 			require.EqualValues(t, expectedFilterLogCalls, stubRPCClient.numFilterLogCalls.Load())
 			require.EqualValues(t, expectedHeaderCalls, stubRPCClient.numBlockHeaderByNumberCalls.Load())
+		})
+	}
+}
+
+// Catch-up range queries never span more than maxBlocksPerRequest blocks, and together they cover
+// every block before the strict tail exactly once.
+func TestProcessFromHeightMaxBlocksPerRequest(t *testing.T) {
+	testCases := []struct {
+		name                string
+		maxBlocksPerRequest uint64
+		input               uint64
+		latest              uint64
+		wantQueries         int
+	}{
+		{name: "one block per request", maxBlocksPerRequest: 1, input: 1, latest: 50, wantQueries: 40},
+		{name: "limit divides the range", maxBlocksPerRequest: 100, input: 1, latest: 410, wantQueries: 4},
+		{name: "limit leaves a remainder", maxBlocksPerRequest: 100, input: 751, latest: 19642, wantQueries: 189},
+		{name: "limit larger than the range", maxBlocksPerRequest: 200, input: 41, latest: 96, wantQueries: 1},
+		{name: "max uint64 limit", maxBlocksPerRequest: math.MaxUint64, input: 751, latest: 19642, wantQueries: 1},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			errChan := make(chan error, 1)
+			stub := &subscriberClientStub{}
+			subscriber, err := NewSubscriber(
+				logging.NoLog{}, stub, stub, errChan, EventFilter{}, testStartingHeight, tc.maxBlocksPerRequest,
+			)
+			require.NoError(t, err)
+
+			subscriber.ProcessFromHeight(tc.input, tc.latest)
+			require.Empty(t, errChan)
+
+			queries := stub.recordedRangeQueries()
+			require.Len(t, queries, tc.wantQueries)
+			nextBlock := tc.input
+			for _, q := range queries {
+				require.Equal(t, nextBlock, q[0])
+				require.GreaterOrEqual(t, q[1], q[0])
+				require.LessOrEqual(t, q[1]-q[0], tc.maxBlocksPerRequest-1)
+				nextBlock = q[1] + 1
+			}
+			require.Equal(t, tc.latest-strictTailBlocks+1, nextBlock)
 		})
 	}
 }
