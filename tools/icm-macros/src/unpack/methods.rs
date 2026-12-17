@@ -9,8 +9,8 @@ use solar::sema::Gcx;
 use solar::sema::hir::{ContractId, Enum, ExprKind, ItemId, Struct, TypeKind};
 
 use crate::common::{
-    AssertDef, CaptureType, LengthSpec, LengthType, custom_type_name, elementary_type_name,
-    qualified_type_name_at,
+    ASSERT_MESSAGE, AssertDef, CaptureType, LengthSpec, LengthType, custom_type_name,
+    elementary_type_name, qualified_type_name_at,
 };
 use crate::unpack::hooks::UnpackArgs;
 
@@ -787,9 +787,9 @@ fn negative_length_guard(fn_name: &str, var: &str, length_type: LengthType, sep:
 /// assertion expression cannot collide with names in adjacent assertion scopes.
 fn emit_assert(comment: &str, expr: &str) -> String {
     if comment.is_empty() {
-        format!("{{\nrequire({expr});\n}}")
+        format!("{{\nrequire({expr}, \"{ASSERT_MESSAGE}\");\n}}")
     } else {
-        format!("{{\n{comment}\nrequire({expr});\n}}")
+        format!("{{\n{comment}\nrequire({expr}, \"{ASSERT_MESSAGE}\");\n}}")
     }
 }
 

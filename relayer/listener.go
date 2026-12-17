@@ -127,14 +127,18 @@ func newListener(
 	}
 
 	errChan := make(chan error, maxConcurrentMsg)
-	sub := evm.NewSubscriber(
+	sub, err := evm.NewSubscriber(
 		logger,
 		ethclient.NewClient(wsRPCClient),
 		evm.NewRPCHeaderClient(ethRPCClient),
 		errChan,
 		eventFilter,
 		startingHeight,
+		sourceBlockchain.MaxBlocksPerRequest,
 	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create subscriber: %w", err)
+	}
 
 	logger.Info("Creating relayer")
 	lstnr := Listener{

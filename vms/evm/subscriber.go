@@ -6,6 +6,7 @@ package evm
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"math/big"
 	"slices"
@@ -25,7 +26,6 @@ import (
 const (
 	// Max buffer size for ethereum subscription channels
 	maxClientSubscriptionBuffer = 20000
-	MaxBlocksPerRequest         = 200
 
 	// strictTailBlocks is the number of most recent blocks of a catch-up range
 	// that are processed block-by-block (existence check by number, logs by
@@ -121,6 +121,9 @@ type Subscriber struct {
 	icmBlocks chan *ICMBlockInfo
 	sub       ethereum.Subscription
 
+	// maxBlocksPerRequest is the largest block range of an eth_getLogs call made by catch-up.
+	maxBlocksPerRequest uint64
+
 	// highestDispatchedBlock is the highest source chain block that has been
 	// dispatched for processing, either by catch-up or from the subscription.
 	// Every block up to it is accounted for, so when the subscription reports
@@ -139,8 +142,12 @@ type Subscriber struct {
 	logger logging.Logger
 }
 
+var errZeroMaxBlocksPerRequest = errors.New("max blocks per request must be at least 1")
+
 // NewSubscriber returns a Subscriber that accounts for every block from
-// [startingHeight] onward.
+// [startingHeight] onward. Catch-up asks for the logs of at most
+// [maxBlocksPerRequest] blocks per eth_getLogs call. A limit of 0 would never
+// advance catch-up, so it is rejected.
 func NewSubscriber(
 	logger logging.Logger,
 	wsClient SubscriberWSClient,
@@ -148,7 +155,12 @@ func NewSubscriber(
 	errChan chan error,
 	filter EventFilter,
 	startingHeight uint64,
-) *Subscriber {
+	maxBlocksPerRequest uint64,
+) (*Subscriber, error) {
+	if maxBlocksPerRequest == 0 {
+		return nil, errZeroMaxBlocksPerRequest
+	}
+
 	highestDispatchedBlock := uint64(0)
 	if startingHeight > 0 {
 		highestDispatchedBlock = startingHeight - 1
@@ -162,15 +174,16 @@ func NewSubscriber(
 		icmBlocks:              make(chan *ICMBlockInfo, maxClientSubscriptionBuffer),
 		logs:                   make(chan types.Log, maxClientSubscriptionBuffer),
 		highestDispatchedBlock: highestDispatchedBlock,
+		maxBlocksPerRequest:    maxBlocksPerRequest,
 		errChan:                errChan,
 	}
 	go subscriber.blocksInfoFromLogs()
-	return subscriber
+	return subscriber, nil
 }
 
 // Process logs from the starting block to the ending block, inclusive. Limits the
 // number of blocks retrieved in a single eth_getLogs request to
-// `MaxBlocksPerRequest`; if processing more than that, multiple eth_getLogs
+// `maxBlocksPerRequest`; if processing more than that, multiple eth_getLogs
 // requests will be made.
 // Writes to the error channel if an error occurs
 func (s *Subscriber) ProcessFromHeight(startingHeight uint64, endingHeight uint64) {
@@ -191,14 +204,19 @@ func (s *Subscriber) ProcessFromHeight(startingHeight uint64, endingHeight uint6
 	strictStart := startingHeight
 	if endingHeight-startingHeight+1 > strictTailBlocks {
 		strictStart = endingHeight - strictTailBlocks + 1
-		for fromBlock := startingHeight; fromBlock < strictStart; fromBlock += MaxBlocksPerRequest {
-			toBlock := min(fromBlock+MaxBlocksPerRequest-1, strictStart-1)
+		for fromBlock := startingHeight; fromBlock < strictStart; {
+			// Adds the limit to fromBlock only when the sum stays below strictStart, so large limits cannot overflow.
+			toBlock := strictStart - 1
+			if toBlock-fromBlock >= s.maxBlocksPerRequest {
+				toBlock = fromBlock + s.maxBlocksPerRequest - 1
+			}
 
 			err := s.processBlockRange(fromBlock, toBlock)
 			if err != nil {
 				s.errChan <- fmt.Errorf("failed to process block range: %w", err)
 				return
 			}
+			fromBlock = toBlock + 1
 		}
 	}
 

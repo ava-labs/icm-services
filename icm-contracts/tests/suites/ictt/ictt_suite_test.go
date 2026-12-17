@@ -2,6 +2,7 @@ package ictt_test
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"io/fs"
 	"os"
@@ -16,7 +17,6 @@ import (
 	"github.com/ava-labs/libevm/common"
 	"github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/segmentio/encoding/json"
 )
 
 const (

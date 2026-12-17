@@ -26,6 +26,7 @@ linters:
     - whitespace
     - lll
     - gci
+    - errcheck
 
 linters-settings:
   gofmt:
