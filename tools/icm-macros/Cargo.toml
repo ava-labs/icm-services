@@ -6,9 +6,15 @@ rust-version = "1.91.0"
 
 [dependencies]
 eyre = "0.6.12"
+# The formatter `reforge fmt` uses, so that generated files pass the repo's format check.
+forge-fmt = { git = "https://github.com/ava-labs/reforge", rev = "98f4e65d3ef6887d6409eb2ba90cdbc093d91f99" }
 foundry-compilers = { version = "0.19.14", default-features = false }
 reforge = { git = "https://github.com/ava-labs/reforge", rev = "98f4e65d3ef6887d6409eb2ba90cdbc093d91f99" }
+serde = { version = "1", features = ["derive"] }
 solar = {package = "solar-compiler", version = "=0.1.8", default-features = false }
+# The templates of the generated test files, which are plain text and need nothing beyond the core.
+tera = { version = "1", default-features = false }
+toml = "0.9"
 
 [patch.crates-io]
 ## solar
