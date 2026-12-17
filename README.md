@@ -16,28 +16,27 @@ Currently implemented applications are
 > [!NOTE]
 > The `avalanchego` dependency used by both the relayer and signature aggregator applications must be kept up to date with the minimum required `avalanchego` version on a given network.
 
-Applications in this repository depend on the following upstream repositories, both directly in terms of code imports defined in the `go.mod` file as well as indirectly for E2E tests where binary versions are used to spin up the test network via `tmpnet`:
+Applications in this repository depend on [avalanchego](https://github.com/ava-labs/avalanchego/) in two ways: directly, through the code imports defined in the `go.mod` file, and indirectly, through the `avalanchego` binary and `subnet-evm` plugin that the E2E tests use to spin up the test network via `tmpnet`.
 
-1. [avalanchego](https://github.com/ava-labs/avalanchego/)
-2. [subnet-evm](https://github.com/ava-labs/subnet-evm)
-
-> [!NOTE]
-> We require any commits referenced in our `main` branch to be present in the default branches of the repositories above, but during active development it might be useful to work against changes in progress that are still on feature branches.
-
-When developing such features that require updates to one or more of the above, care must be taken to understand where the relevant code comes from. The binaries of applications built in this repo are built against versions referenced in the `go.mod` file. The E2E tests run against a simulated network running locally that is started by calling a separately compiled `avalanchego` binary as well as its plugins. These are compiled based on the values of `AVALANCHEGO_VERSION` in this repository's `./scripts/versions.sh`.
+`subnet-evm` and `coreth` are part of the `avalanchego` repository, under `graft/`. They are separate Go modules (`github.com/ava-labs/avalanchego/graft/subnet-evm`, `.../graft/evm` and `.../graft/coreth`), but a single `avalanchego` commit determines all of them.
 
 > [!NOTE]
-> It's possible that a `subnet-evm` version is compatible with multiple different `avalanchego` versions and not limited to the one listed in `subnet-evm`'s `/scripts/versions.sh`
+> We require any commits referenced in our `main` branch to be present in the default branch of `avalanchego`, but during active development it might be useful to work against changes in progress that are still on feature branches.
+
+When developing features that require an `avalanchego` update, care must be taken to understand where the relevant code comes from:
+
+- The binaries of applications built in this repo are built against the versions referenced in the `go.mod` file. The `graft` modules are pinned there by `replace` directives, which must point to the same commit as the `avalanchego` module.
+- The E2E tests run against a simulated network running locally that is started by calling a separately compiled `avalanchego` binary and its `subnet-evm` plugin. Both come from the `avalanchego` version named by `AVALANCHEGO_VERSION` in this repository's `./scripts/versions.sh`, which is set separately from the version in `go.mod`.
 
 ### Example dependency update flow
 
-The most complicated example case that can arise above is that a feature depends on a new change in `coreth` and all versions are mutually incompatible. The steps below outline the necessary commits:
+To pick up a change in `avalanchego`, `subnet-evm` or `coreth`:
 
-1. If an `avalanchego` commit referencing this change in its `go.mod` file doesn't exist yet then it needs to be added.
-2. Add a commit in `subnet-evm` that references the `avalanchego` commit from above in both its `go.mod` file as well as its `scripts/versions.sh` file.
-3. Create a new commit in this repository referencing `avalanchego` and `subnet-evm` directly and `coreth` indirectly as well as update references in the `scripts/version.sh` file for both `AVALANCHEGO_VERSION` and `SUBNET_EVM_VERSION`.
+1. Make sure that an `avalanchego` commit containing the change is published on GitHub.
+2. Update the `avalanchego` version in `go.mod`, update the three `replace` directives for the `graft` modules to the pseudo-version of the same commit, and run `go mod tidy`.
+3. Update `AVALANCHEGO_VERSION` in `scripts/versions.sh` to the same commit, so that the E2E tests run against it.
 
-Publishing all of the commits mentioned above to GitHub branches will enable running E2E tests through the CI.
+Publishing the `avalanchego` commit to a GitHub branch is enough to run the E2E tests through the CI.
 
 ## Releases
 

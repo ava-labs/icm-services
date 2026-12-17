@@ -508,7 +508,7 @@ func newRecordingDestinationClient(
 		// make: the chain ID, nonce, block number and gas price lookups.
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"0x1"}`))
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"0x1"}`))
 	}))
 	t.Cleanup(server.Close)
 

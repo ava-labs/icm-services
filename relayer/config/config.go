@@ -48,7 +48,7 @@ var defaultLogLevel = logging.Info.String()
 // redactedValue replaces any configuration value that must not appear in logs.
 const redactedValue = "[REDACTED]"
 
-const usageText = `
+const UsageText = `
 Usage:
 icm-relayer --config-file path-to-config                Specifies the relayer config file and begin relaying messages.
 icm-relayer --version                                   Display icm-relayer version and exit.
@@ -83,10 +83,6 @@ type Config struct {
 	tlsCert                *tls.Certificate
 	blockchainIDToSubnetID map[ids.ID]ids.ID
 	trackedSubnets         set.Set[ids.ID]
-}
-
-func DisplayUsageText() {
-	fmt.Printf("%s\n", usageText)
 }
 
 func (c *Config) countSuppliedSubnets() int {

@@ -93,7 +93,7 @@ func newRecordingServer(t *testing.T, responseBody string) (*httptest.Server, *r
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(responseBody))
+		_, _ = w.Write([]byte(responseBody))
 	}))
 	t.Cleanup(server.Close)
 

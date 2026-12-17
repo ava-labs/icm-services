@@ -1232,6 +1232,49 @@ library Merged {
     }
 }
 
+// A private function of a library cannot be called from the generated test, so it gets none.
+// #[pack(contract="Sealed", visibility="private")]
+// #[unpack(contract="Sealed", visibility="private")]
+struct Hidden {
+    uint64 value;
+}
+
+library Sealed {
+    function packHidden(Hidden memory obj) private pure returns (bytes memory) {
+        return abi.encodePacked(abi.encodePacked(obj.value));
+    }
+
+    function unpackHidden(bytes memory data) private pure returns (uint256, Hidden memory) {
+        /* solhint-disable no-inline-assembly */
+        /* solhint-disable var-name-mixedcase */
+        uint256 _initial_length;
+        assembly { _initial_length := mload(data) }
+        Hidden memory result;
+
+        uint64 value;
+        assembly {
+            value := shr(192, mload(add(data, 32)))
+        }
+        assembly {
+            let _data_new_len := sub(mload(data), 8)
+            data := add(data, 8)
+            mstore(data, _data_new_len)
+        }
+        result.value = value;
+        uint256 _final_length;
+        assembly { _final_length := mload(data) }
+        return (_initial_length - _final_length, result);
+        /* solhint-enable no-inline-assembly */
+        /* solhint-enable var-name-mixedcase */
+    }
+
+    function fuzzHidden(uint256 seed) internal pure returns (Hidden memory x, uint256 next) {
+        next = seed;
+        next = uint256(keccak256(abi.encode(next)));
+        x.value = uint64(next);
+    }
+}
+
 function fuzzOpaque(uint256 seed) pure returns (Opaque memory opaque, uint256 next) {
     next = seed;
     opaque.data = abi.encodePacked(next);

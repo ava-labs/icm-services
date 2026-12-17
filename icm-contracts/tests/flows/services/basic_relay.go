@@ -57,7 +57,7 @@ func BasicRelay(
 	)
 
 	// The config needs to be validated in order to be passed to database.GetConfigRelayerIDs
-	relayerConfig.Validate()
+	Expect(relayerConfig.Validate()).Should(BeNil())
 
 	relayerConfigPath := utils.WriteRelayerConfig(log, relayerConfig, utils.DefaultRelayerCfgFname)
 

@@ -9,6 +9,23 @@ import (
 	"time"
 )
 
+// RunPeriodically calls [f] at once and then every [interval], and returns once [ctx] is done.
+func RunPeriodically(ctx context.Context, interval time.Duration, f func(context.Context)) {
+	f(ctx)
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			f(ctx)
+		}
+	}
+}
+
 // Ticker is a timer that can be subscribed to. When the timer ticks,
 // all subscribers will receive a signal on the channel they were given
 // when subscribing.
