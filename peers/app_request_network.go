@@ -276,7 +276,10 @@ func (n *AppRequestNetwork) TrackSubnet(ctx context.Context, subnetID ids.ID) {
 		// The periodic refresh normally loads its validators. If the refresh at startup failed,
 		// none are loaded until the next one, so fetch them here in the meantime.
 		if !n.validatorManager.hasTrackedValidators(subnetID) {
-			n.validatorManager.UpdateTrackedValidatorSet(ctx, subnetID)
+			// If this fails as well, the next periodic refresh loads them.
+			if err := n.validatorManager.UpdateTrackedValidatorSet(ctx, subnetID); err != nil {
+				n.logger.Warn("Failed to update validators of the Primary Network", zap.Error(err))
+			}
 		}
 		return
 	}
