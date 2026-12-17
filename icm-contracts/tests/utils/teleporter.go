@@ -192,7 +192,6 @@ func (t TeleporterTestInfo) CheckReceiveCrossChainMessage(
 		logs,
 		teleporter.ParseReceiveCrossChainMessage,
 	)
-	fmt.Println("receiveEvent", receiveEvent)
 	Expect(err).Should(BeNil())
 	Expect(receiveEvent.SourceBlockchainID[:]).Should(Equal(source.BlockchainID[:]))
 }

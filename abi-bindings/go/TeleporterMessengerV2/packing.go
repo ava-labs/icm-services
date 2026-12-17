@@ -5,7 +5,6 @@ package teleportermessengerv2
 
 import (
 	"fmt"
-	"math/big"
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/libevm/accounts/abi"
@@ -63,24 +62,6 @@ func (m *TeleporterMessageV2) Unpack(b []byte) error {
 	return args.Copy(&m, unpacked)
 }
 
-func PackSendCrossChainMessage(input TeleporterMessageInput) ([]byte, error) {
-	abi, err := TeleporterMessengerV2MetaData.GetAbi()
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get abi")
-	}
-
-	return abi.Pack("sendCrossChainMessage", input)
-}
-
-func PackRetryMessageExecution(sourceBlockchainID ids.ID, message TeleporterMessage) ([]byte, error) {
-	abi, err := TeleporterMessengerV2MetaData.GetAbi()
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get abi")
-	}
-
-	return abi.Pack("retryMessageExecution", sourceBlockchainID, message)
-}
-
 // PackReceiveCrossChainMessage packs a ReceiveCrossChainMessageInput to form
 // a call to the receiveCrossChainMessage function
 func PackReceiveCrossChainMessageV2(
@@ -124,29 +105,6 @@ func PackReceiveCrossChainMessageMerkle(
 	}, relayerRewardAddress)
 }
 
-// PackCalculateMessageID packs input to form a call to the calculateMessageID function
-func PackCalculateMessageID(
-	sourceBlockchainID [32]byte,
-	destinationBlockchainID [32]byte,
-	nonce *big.Int,
-) ([]byte, error) {
-	abi, err := TeleporterMessengerV2MetaData.GetAbi()
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get abi")
-	}
-
-	return abi.Pack("calculateMessageID", sourceBlockchainID, destinationBlockchainID, nonce)
-}
-
-func PackCalculateMessageIDOutput(messageID [32]byte) ([]byte, error) {
-	abi, err := TeleporterMessengerV2MetaData.GetAbi()
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get abi")
-	}
-
-	return abi.PackOutput("calculateMessageID", messageID)
-}
-
 // PackMessageReceived packs a MessageReceivedInput to form a call to the messageReceived function
 func PackMessageReceived(messageID [32]byte) ([]byte, error) {
 	abi, err := TeleporterMessengerV2MetaData.GetAbi()
@@ -154,18 +112,6 @@ func PackMessageReceived(messageID [32]byte) ([]byte, error) {
 		return nil, errors.Wrap(err, "failed to get abi")
 	}
 	return abi.Pack("messageReceived", messageID)
-}
-
-// UnpackMessageReceivedResult attempts to unpack result bytes to a bool indicating whether the message was received
-func UnpackMessageReceivedResult(result []byte) (bool, error) {
-	abi, err := TeleporterMessengerV2MetaData.GetAbi()
-	if err != nil {
-		return false, errors.Wrap(err, "failed to get abi")
-	}
-
-	var success bool
-	err = abi.UnpackIntoInterface(&success, "messageReceived", result)
-	return success, err
 }
 
 func PackMessageReceivedOutput(success bool) ([]byte, error) {
