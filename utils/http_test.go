@@ -5,15 +5,19 @@ package utils
 
 import (
 	"bufio"
+	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/stretchr/testify/require"
 )
 
@@ -90,6 +94,187 @@ func TestDecodeJSONBodyStopsReadingAtLimit(t *testing.T) {
 	require.ErrorAs(t, err, &maxBytesErr)
 	// One byte past the limit is read to tell a body at the limit from one over it.
 	require.LessOrEqual(t, len(prefix)+endless.read, limit+1)
+}
+
+// listenOnFreePort occupies a free port on every interface, as ServeAPI does.
+func listenOnFreePort(t *testing.T) (net.Listener, uint16) {
+	t.Helper()
+	listener, err := net.Listen("tcp", ":0")
+	require.NoError(t, err)
+	return listener, uint16(listener.Addr().(*net.TCPAddr).Port)
+}
+
+func TestServeAPI(t *testing.T) {
+	listener, port := listenOnFreePort(t)
+	require.NoError(t, listener.Close())
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ping", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	served := make(chan error, 1)
+	go func() {
+		served <- ServeAPI(ctx, logging.NoLog{}, port, mux, APILimits{})
+	}()
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	require.Eventually(t, func() bool {
+		resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/ping", port))
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode == http.StatusNoContent
+	}, 10*time.Second, 20*time.Millisecond, "the API never became available")
+
+	// Shutting down because the context is done is not an error.
+	cancel()
+	select {
+	case err := <-served:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("ServeAPI did not return after its context was cancelled")
+	}
+}
+
+// The read timeout that ServeAPI sets bounds how long a request may take to arrive, not how long
+// it may take to handle. net/http lifts the read deadline once the request body has been read to
+// its end, so a handler that has decoded the request must keep a live context after the timeout
+// has passed.
+func TestReadTimeoutDoesNotCancelHandler(t *testing.T) {
+	const readTimeout = 200 * time.Millisecond
+
+	handled := make(chan error, 1)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var dst decodeTestRequest
+		if _, err := DecodeJSONBody(w, r, 1024, &dst); err != nil {
+			handled <- err
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			handled <- fmt.Errorf("request context ended while the handler was running: %w", r.Context().Err())
+		case <-time.After(5 * readTimeout):
+			handled <- nil
+		}
+	}))
+	server.Config.ReadTimeout = readTimeout
+	server.Start()
+	defer server.Close()
+
+	resp, err := http.Post(server.URL, "application/json", strings.NewReader(`{"value":"abc"}`))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.NoError(t, <-handled)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+}
+
+func TestServeAPIFailsIfPortIsTaken(t *testing.T) {
+	listener, port := listenOnFreePort(t)
+	defer listener.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	err := ServeAPI(ctx, logging.NoLog{}, port, http.NewServeMux(), APILimits{})
+	require.ErrorContains(t, err, "Failed to start server")
+}
+
+// serveTestAPI runs ServeAPI with [handler] and [limits] until the test ends, and returns the
+// address it can be reached at once it is listening.
+func serveTestAPI(t *testing.T, handler http.Handler, limits APILimits) string {
+	t.Helper()
+	listener, port := listenOnFreePort(t)
+	require.NoError(t, listener.Close())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() {
+		served <- ServeAPI(ctx, logging.NoLog{}, port, handler, limits)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		require.NoError(t, <-served)
+	})
+
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	require.Eventually(t, func() bool {
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			return false
+		}
+		return conn.Close() == nil
+	}, 10*time.Second, 20*time.Millisecond, "the API never became available")
+	return addr
+}
+
+// ServeAPI must apply the connection limit it is given: a connection over the limit is answered
+// only once an open one closes.
+func TestServeAPILimitsConnections(t *testing.T) {
+	addr := serveTestAPI(
+		t,
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}),
+		APILimits{MaxConnections: 1},
+	)
+	dial := func() net.Conn {
+		conn, err := net.Dial("tcp", addr)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close() })
+		return conn
+	}
+
+	// The first connection takes the only slot and never sends a request.
+	stalled := dial()
+
+	// The second is not answered while the first is open.
+	waiting := dial()
+	_, err := io.WriteString(waiting, "GET / HTTP/1.1\r\nHost: test\r\n\r\n")
+	require.NoError(t, err)
+	require.NoError(t, waiting.SetReadDeadline(time.Now().Add(250*time.Millisecond)))
+	_, err = waiting.Read(make([]byte, 1))
+	require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+
+	// Closing the first connection frees its slot for the second.
+	require.NoError(t, stalled.Close())
+	require.NoError(t, waiting.SetReadDeadline(time.Now().Add(10*time.Second)))
+	resp, err := http.ReadResponse(bufio.NewReader(waiting), nil)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
+}
+
+// ServeAPI must apply the write timeout it is given: a response that is not written in time is
+// never delivered, and its connection is closed.
+func TestServeAPIWriteTimeout(t *testing.T) {
+	const writeTimeout = 100 * time.Millisecond
+
+	var handled atomic.Bool
+	addr := serveTestAPI(
+		t,
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			time.Sleep(3 * writeTimeout)
+			w.WriteHeader(http.StatusNoContent)
+			handled.Store(true)
+		}),
+		APILimits{WriteTimeout: writeTimeout},
+	)
+
+	conn, err := net.Dial("tcp", addr)
+	require.NoError(t, err)
+	defer conn.Close()
+	_, err = io.WriteString(conn, "GET / HTTP/1.1\r\nHost: test\r\n\r\n")
+	require.NoError(t, err)
+
+	// The server closes the connection without having written any of the response.
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(10*time.Second)))
+	response, err := io.ReadAll(conn)
+	require.NoError(t, err)
+	require.Empty(t, response)
+	require.True(t, handled.Load())
 }
 
 func TestListenWithConnLimitRejectsNonPositiveLimit(t *testing.T) {

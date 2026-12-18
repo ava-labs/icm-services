@@ -12,11 +12,25 @@ import (
 	"github.com/spf13/viper"
 )
 
-const TLSCertPathKey = "tls-cert-path"
-const TLSKeyPathKey = "tls-key-path"
+// Top-level configuration keys that the services share
+const (
+	LogLevelKey                      = "log-level"
+	APIPortKey                       = "api-port"
+	MetricsPortKey                   = "metrics-port"
+	SignatureCacheSizeKey            = "signature-cache-size"
+	ValidatorRefreshPeriodSecondsKey = "validator-refresh-period-seconds"
+	TLSCertPathKey                   = "tls-cert-path"
+	TLSKeyPathKey                    = "tls-key-path"
+)
 
+// GetTLSCertFromFile returns the TLS certificate at the key and cert paths set in [v], creating
+// the pair if neither file exists yet. It returns nil if neither path is set.
 func GetTLSCertFromFile(v *viper.Viper) (*tls.Certificate, error) {
-	if !v.IsSet(TLSKeyPathKey) || !v.IsSet(TLSCertPathKey) {
+	keyPathSet, certPathSet := v.IsSet(TLSKeyPathKey), v.IsSet(TLSCertPathKey)
+	if !keyPathSet && !certPathSet {
+		return nil, nil
+	}
+	if !keyPathSet || !certPathSet {
 		return nil, fmt.Errorf("TLS key or cert path not set")
 	}
 	// Parse the staking key/cert paths and expand environment variables
