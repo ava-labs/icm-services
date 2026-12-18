@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 
@@ -164,9 +165,10 @@ func main() {
 		signatureAggregator,
 	)
 
-	healthCheckSubnets := cfg.GetTrackedSubnets().List()
-	healthCheckSubnets = append(healthCheckSubnets, constants.PrimaryNetworkID)
-	networkHealthcheckFunc := network.GetNetworkHealthFunc(healthCheckSubnets)
+	// A set, because the tracked subnets may already contain the Primary Network.
+	healthCheckSubnets := maps.Clone(cfg.GetTrackedSubnets())
+	healthCheckSubnets.Add(constants.PrimaryNetworkID)
+	networkHealthcheckFunc := network.GetNetworkHealthFunc(healthCheckSubnets.List())
 	healthcheck.HandleHealthCheckRequest(apiMux, networkHealthcheckFunc)
 
 	errGroup.Go(func() error {
