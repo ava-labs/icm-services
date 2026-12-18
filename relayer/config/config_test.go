@@ -6,6 +6,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -258,11 +259,7 @@ func TestMultipleSignersConfig(t *testing.T) {
 			flags := []string{"--config-file", configFile}
 			testCase.envSetter()
 
-			fs := BuildFlagSet()
-			if err := fs.Parse(flags); err != nil {
-				panic(fmt.Errorf("couldn't parse flags: %w", err))
-			}
-			v, err := BuildViper(fs)
+			v, err := basecfg.BuildViperFromArgs("icm-relayer", "", UsageText, flags)
 			require.NoError(t, err)
 			parsedCfg, err := NewConfig(v)
 			require.NoError(t, err)
@@ -478,6 +475,50 @@ func TestValidateSourceBlockchain(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An unset max-blocks-per-request keeps the relayer's 200-block catch-up range, so existing
+// configs behave the same. Values above the limit can only be mistakes and fail at startup.
+func TestSourceBlockchainMaxBlocksPerRequest(t *testing.T) {
+	testCases := []struct {
+		name        string
+		configured  uint64
+		expected    uint64
+		expectedErr error
+	}{
+		{name: "unset or zero", configured: 0, expected: 200},
+		{name: "explicit value", configured: 100, expected: 100},
+		{name: "one", configured: 1, expected: 1},
+		{name: "at the limit", configured: 10_000, expected: 10_000},
+		{name: "above the limit", configured: 10_001, expectedErr: errMaxBlocksPerRequestTooLarge},
+		{name: "max uint64", configured: math.MaxUint64, expectedErr: errMaxBlocksPerRequestTooLarge},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			sourceBlockchain := TestValidSourceBlockchainConfig
+			sourceBlockchain.MaxBlocksPerRequest = tc.configured
+			destinationBlockchainIDs := set.NewSet[string](0)
+			err := sourceBlockchain.Validate(&destinationBlockchainIDs)
+			require.ErrorIs(t, err, tc.expectedErr)
+			if tc.expectedErr == nil {
+				require.Equal(t, tc.expected, sourceBlockchain.MaxBlocksPerRequest)
+			}
+		})
+	}
+}
+
+// Configs written from this struct must leave the key out when it is unset, because relayer
+// versions without the option reject unknown keys at startup.
+func TestSourceBlockchainJSONOmitsUnsetMaxBlocksPerRequest(t *testing.T) {
+	unsetJSON, err := json.Marshal(TestValidSourceBlockchainConfig)
+	require.NoError(t, err)
+	require.NotContains(t, string(unsetJSON), "max-blocks-per-request")
+
+	configured := TestValidSourceBlockchainConfig
+	configured.MaxBlocksPerRequest = 100
+	configuredJSON, err := json.Marshal(configured)
+	require.NoError(t, err)
+	require.Contains(t, string(configuredJSON), `"max-blocks-per-request":100`)
 }
 
 func TestCountSuppliedSubnets(t *testing.T) {

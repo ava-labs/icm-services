@@ -28,9 +28,6 @@ import (
 	"go.uber.org/zap"
 )
 
-// weiPerGwei is the conversion factor between gwei and wei.
-var weiPerGwei = big.NewInt(1_000_000_000)
-
 // errPChainNotRegistered is returned when the registry has no usable P-chain
 // validator set commitment to anchor a P-chain-signed update against. The
 // constructor always stores one, but does not reject a zero total weight, and
@@ -59,16 +56,6 @@ type registry interface {
 }
 
 var _ registry = (*merklevalidatorsetregistry.MerkleValidatorSetRegistry)(nil)
-
-// txTracker is the subset of evm.TxTracker the updater uses to see the update
-// transactions it broadcasts through to a known outcome.
-type txTracker interface {
-	WaitMined(ctx context.Context, tx *types.Transaction) (*types.Receipt, error)
-	Unconfirmed() *types.Transaction
-	Resolve(ctx context.Context, allowReplacement func(context.Context) (bool, error)) (bool, error)
-}
-
-var _ txTracker = (*evm.TxTracker)(nil)
 
 type MerkleSetUpdater struct {
 	logger              logging.Logger
@@ -145,26 +132,7 @@ func (s *MerkleSetUpdater) Start(ctx context.Context) error {
 		zap.Duration("maxUpdateInterval", s.maxUpdateInterval),
 	)
 
-	if err := s.checkAndUpdate(ctx); err != nil {
-		s.logger.Error("Initial update failed", zap.Error(err))
-	}
-
-	ticker := time.NewTicker(s.pollInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			s.logger.Info("MerkleSetUpdater stopping")
-			// Being asked to stop is a clean exit, not a failure: returning ctx.Err() would make
-			// the relayer's errgroup treat every graceful shutdown as an error.
-			return nil
-		case <-ticker.C:
-			if err := s.checkAndUpdate(ctx); err != nil {
-				s.logger.Error("Update check failed", zap.Error(err))
-			}
-		}
-	}
+	return runPollLoop(ctx, s.logger, s.pollInterval, s.checkAndUpdate)
 }
 
 func (s *MerkleSetUpdater) checkAndUpdate(ctx context.Context) error {
@@ -365,25 +333,7 @@ func (s *MerkleSetUpdater) isStale() bool {
 // is at or below the configured threshold. A zero threshold disables the
 // check. A false result means "defer until the next poll".
 func (s *MerkleSetUpdater) gasPriceWithinBounds(ctx context.Context) (bool, error) {
-	if s.maxGasPriceWei.Sign() == 0 {
-		return true, nil
-	}
-	suggested, err := s.ethClient.SuggestGasPrice(ctx)
-	if err != nil {
-		return false, fmt.Errorf("failed to get suggested gas price: %w", err)
-	}
-	if suggested.Cmp(s.maxGasPriceWei) > 0 {
-		s.logger.Info("Skipping validator set update: suggested gas price above threshold",
-			zap.String("suggestedGasPriceWei", suggested.String()),
-			zap.String("maxGasPriceWei", s.maxGasPriceWei.String()),
-		)
-		return false, nil
-	}
-	s.logger.Debug("Suggested gas price within threshold",
-		zap.String("suggestedGasPriceWei", suggested.String()),
-		zap.String("maxGasPriceWei", s.maxGasPriceWei.String()),
-	)
-	return true, nil
+	return gasPriceWithinBounds(ctx, s.logger, s.ethClient, s.maxGasPriceWei)
 }
 
 func (s *MerkleSetUpdater) nextUpdate(

@@ -13,6 +13,8 @@ import {IValidatorManager, ValidatorManager, ValidatorStatus} from "../Validator
 import {ValidatorMessages} from "../ValidatorMessages.sol";
 import {WarpMessage, IWarpMessenger} from "@subnet-evm/IWarpMessenger.sol";
 import {PChainOwner} from "../ACP99Manager.sol";
+import {ICMInitializable} from "@utilities/ICMInitializable.sol";
+import {Initializable} from "@openzeppelin/contracts@5.1.0/proxy/utils/Initializable.sol";
 
 abstract contract StakingManagerTest is ValidatorManagerTest {
     uint64 public constant DEFAULT_DELEGATOR_WEIGHT = uint64(1e5);
@@ -80,6 +82,125 @@ abstract contract StakingManagerTest is ValidatorManagerTest {
     event DelegatorRewardRecipientChanged(
         bytes32 indexed delegationID, address indexed recipient, address indexed oldRecipient
     );
+
+    //
+    // Initialization unit tests
+    // The pattern in these tests requires that only non-admin validator manager functions are called,
+    // as each test re-deploys the staking manager contract.
+    //
+    function testDisableInitialization() public {
+        _deployStakingManager(ICMInitializable.Disallowed);
+
+        vm.expectRevert(abi.encodeWithSelector(Initializable.InvalidInitialization.selector));
+        _initializeStakingManager(_defaultPoSSettings());
+    }
+
+    function testZeroRewardCalculatorAddress() public {
+        _deployStakingManager(ICMInitializable.Allowed);
+        StakingManagerSettings memory settings = _defaultPoSSettings();
+        settings.rewardCalculator = IRewardCalculator(address(0));
+
+        vm.expectRevert(abi.encodeWithSelector(StakingManager.ZeroAddress.selector));
+        _initializeStakingManager(settings);
+    }
+
+    function testZeroManagerddress() public {
+        _deployStakingManager(ICMInitializable.Allowed);
+        StakingManagerSettings memory settings = _defaultPoSSettings();
+        settings.manager = ValidatorManager(address(0));
+
+        vm.expectRevert(abi.encodeWithSelector(StakingManager.ZeroAddress.selector));
+        _initializeStakingManager(settings);
+    }
+
+    function testInvalidValidatorManager() public {
+        _deployStakingManager(ICMInitializable.Allowed);
+        StakingManagerSettings memory settings = _defaultPoSSettings();
+        settings.manager = ValidatorManager(address(stakingManager)); // The contract type is arbitrary
+
+        vm.expectRevert();
+        _initializeStakingManager(settings);
+    }
+
+    function testZeroMinimumDelegationFee() public {
+        _deployStakingManager(ICMInitializable.Allowed);
+        StakingManagerSettings memory settings = _defaultPoSSettings();
+        settings.minimumDelegationFeeBips = 0;
+
+        vm.expectRevert(abi.encodeWithSelector(StakingManager.InvalidDelegationFee.selector, 0));
+        _initializeStakingManager(settings);
+    }
+
+    function testMaxMinimumDelegationFee() public {
+        _deployStakingManager(ICMInitializable.Allowed);
+        StakingManagerSettings memory settings = _defaultPoSSettings();
+        settings.minimumDelegationFeeBips = stakingManager.MAXIMUM_DELEGATION_FEE_BIPS() + 1;
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                StakingManager.InvalidDelegationFee.selector, settings.minimumDelegationFeeBips
+            )
+        );
+        _initializeStakingManager(settings);
+    }
+
+    function testInvalidStakeAmountRange() public {
+        _deployStakingManager(ICMInitializable.Allowed);
+        StakingManagerSettings memory settings = _defaultPoSSettings();
+        settings.minimumStakeAmount = DEFAULT_MAXIMUM_STAKE_AMOUNT;
+        settings.maximumStakeAmount = DEFAULT_MINIMUM_STAKE_AMOUNT;
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                StakingManager.InvalidStakeAmount.selector, DEFAULT_MAXIMUM_STAKE_AMOUNT
+            )
+        );
+        _initializeStakingManager(settings);
+    }
+
+    function testZeroMaxStakeMultiplier() public {
+        _deployStakingManager(ICMInitializable.Allowed);
+        StakingManagerSettings memory settings = _defaultPoSSettings();
+        settings.maximumStakeMultiplier = 0;
+
+        vm.expectRevert(abi.encodeWithSelector(StakingManager.InvalidStakeMultiplier.selector, 0));
+        _initializeStakingManager(settings);
+    }
+
+    function testMaxStakeMultiplierOverLimit() public {
+        _deployStakingManager(ICMInitializable.Allowed);
+        StakingManagerSettings memory settings = _defaultPoSSettings();
+        settings.maximumStakeMultiplier = stakingManager.MAXIMUM_STAKE_MULTIPLIER_LIMIT() + 1;
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                StakingManager.InvalidStakeMultiplier.selector, settings.maximumStakeMultiplier
+            )
+        );
+        _initializeStakingManager(settings);
+    }
+
+    function testMinStakeDurationTooLow() public {
+        _deployStakingManager(ICMInitializable.Allowed);
+        StakingManagerSettings memory settings = _defaultPoSSettings();
+        settings.minimumStakeDuration = DEFAULT_CHURN_PERIOD - 1;
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                StakingManager.InvalidMinStakeDuration.selector, settings.minimumStakeDuration
+            )
+        );
+        _initializeStakingManager(settings);
+    }
+
+    function testZeroWeightToValueFactor() public {
+        _deployStakingManager(ICMInitializable.Allowed);
+        StakingManagerSettings memory settings = _defaultPoSSettings();
+        settings.weightToValueFactor = 0;
+
+        vm.expectRevert(abi.encodeWithSelector(StakingManager.ZeroWeightToValueFactor.selector));
+        _initializeStakingManager(settings);
+    }
 
     function testDelegationFeeBipsTooLow() public {
         vm.expectRevert(
@@ -2309,6 +2430,36 @@ abstract contract StakingManagerTest is ValidatorManagerTest {
         address rewardRecipient
     ) internal virtual returns (bytes32);
 
+    function _initiateValidatorRegistration(
+        bytes memory nodeID,
+        bytes memory blsPublicKey,
+        PChainOwner memory remainingBalanceOwner,
+        PChainOwner memory disableOwner,
+        uint64 weight,
+        address rewardRecipient
+    ) internal virtual override returns (bytes32) {
+        return _initiateValidatorRegistration({
+            nodeID: nodeID,
+            blsPublicKey: blsPublicKey,
+            remainingBalanceOwner: remainingBalanceOwner,
+            disableOwner: disableOwner,
+            delegationFeeBips: DEFAULT_DELEGATION_FEE_BIPS,
+            minStakeDuration: DEFAULT_MINIMUM_STAKE_DURATION,
+            stakeAmount: _weightToValue(weight),
+            rewardRecipient: rewardRecipient
+        });
+    }
+
+    // Deploys a staking manager of the type under test, without initializing it.
+    function _deployStakingManager(
+        ICMInitializable init
+    ) internal virtual;
+
+    // Initializes the staking manager deployed by the last call to {_deployStakingManager}.
+    function _initializeStakingManager(
+        StakingManagerSettings memory settings
+    ) internal virtual;
+
     function _completeValidatorRegistration(
         uint32 messageIndex
     ) internal virtual override returns (bytes32) {
@@ -2827,16 +2978,16 @@ abstract contract StakingManagerTest is ValidatorManagerTest {
         });
     }
 
-    function _defaultPoSSettings() internal pure returns (StakingManagerSettings memory) {
+    function _defaultPoSSettings() internal view returns (StakingManagerSettings memory) {
         return StakingManagerSettings({
-            manager: ValidatorManager(address(0)),
+            manager: validatorManager,
             minimumStakeAmount: DEFAULT_MINIMUM_STAKE_AMOUNT,
             maximumStakeAmount: DEFAULT_MAXIMUM_STAKE_AMOUNT,
             minimumStakeDuration: DEFAULT_MINIMUM_STAKE_DURATION,
             minimumDelegationFeeBips: DEFAULT_MINIMUM_DELEGATION_FEE_BIPS,
             maximumStakeMultiplier: DEFAULT_MAXIMUM_STAKE_MULTIPLIER,
             weightToValueFactor: DEFAULT_WEIGHT_TO_VALUE_FACTOR,
-            rewardCalculator: IRewardCalculator(address(0)),
+            rewardCalculator: rewardCalculator,
             uptimeBlockchainID: DEFAULT_SOURCE_BLOCKCHAIN_ID
         });
     }

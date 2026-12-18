@@ -5,7 +5,7 @@ import {ValidatorManagerTest} from "./ValidatorManagerTests.t.sol";
 import {PoAManager} from "../PoAManager.sol";
 import {ValidatorManager, ValidatorManagerSettings} from "../ValidatorManager.sol";
 import {IValidatorManagerExternalOwnable} from "../interfaces/IValidatorManagerExternalOwnable.sol";
-import {IACP99Manager, PChainOwner, ConversionData} from "../interfaces/IACP99Manager.sol";
+import {IACP99Manager, PChainOwner} from "../interfaces/IACP99Manager.sol";
 import {ValidatorMessages} from "../ValidatorMessages.sol";
 import {ICMInitializable} from "@utilities/ICMInitializable.sol";
 import {
@@ -14,18 +14,6 @@ import {
 
 contract PoAManagerTest is ValidatorManagerTest {
     PoAManager public poaManager;
-
-    function setUp() public override {
-        ValidatorManagerTest.setUp();
-
-        _setUp();
-        _mockGetBlockchainID();
-
-        ConversionData memory conversion = _defaultConversionData();
-        bytes32 conversionID = sha256(ValidatorMessages.packConversionData(conversion));
-        _mockInitializeValidatorSet(conversionID);
-        validatorManager.initializeValidatorSet(conversion, 0);
-    }
 
     function testOnlyOwnerCanInitiateValidatorRegistration() public {
         vm.prank(vm.addr(1));
@@ -174,18 +162,6 @@ contract PoAManagerTest is ValidatorManagerTest {
         PChainOwner memory disableOwner,
         uint64 weight,
         address /*rewardRecipient*/
-    ) internal virtual override returns (bytes32) {
-        return poaManager.initiateValidatorRegistration(
-            nodeID, blsPublicKey, remainingBalanceOwner, disableOwner, weight
-        );
-    }
-
-    function _initiateValidatorRegistration(
-        bytes memory nodeID,
-        bytes memory blsPublicKey,
-        PChainOwner memory remainingBalanceOwner,
-        PChainOwner memory disableOwner,
-        uint64 weight
     ) internal virtual override returns (bytes32) {
         return poaManager.initiateValidatorRegistration(
             nodeID, blsPublicKey, remainingBalanceOwner, disableOwner, weight
