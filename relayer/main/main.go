@@ -275,7 +275,7 @@ func main() {
 	api.HandleRelayMessage(apiMux, logger, messageCoordinator)
 
 	errGroup.Go(func() error {
-		return utils.ServeAPI(ctx, logger, cfg.APIPort, apiMux)
+		return utils.ServeAPI(ctx, logger, cfg.APIPort, apiMux, utils.APILimits{})
 	})
 
 	// Create listeners for each of the subnets configured as a source
