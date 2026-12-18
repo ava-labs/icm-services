@@ -4,6 +4,7 @@
 package aggregator
 
 import (
+	"errors"
 	"maps"
 	"math"
 	"sync"
@@ -11,7 +12,6 @@ import (
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls"
 	lru "github.com/hashicorp/golang-lru/v2"
-	"github.com/pingcap/errors"
 )
 
 type SignatureCache struct {

@@ -207,7 +207,9 @@ func NewNetwork(
 	}
 
 	go logger.RecoverAndPanic(func() {
-		testNetwork.Dispatch()
+		if err := testNetwork.Dispatch(); err != nil {
+			logger.Error("Network dispatch stopped with an error", zap.Error(err))
+		}
 	})
 	// The network reads [networkSubnets] without the trackedSubnetsLock, so the set that
 	// TrackSubnet changes has to be another copy.
@@ -273,29 +275,32 @@ func (n *AppRequestNetwork) TrackSubnet(ctx context.Context, subnetID ids.ID) {
 	// signature aggregator tracks the signing subnet of every message. It must not take one of
 	// the maxNumSubnets slots, where it could evict a subnet that needs one.
 	if subnetID == constants.PrimaryNetworkID {
+		// The periodic refresh normally loads its validators. If the refresh at startup failed,
+		// none are loaded until the next one, so fetch them here in the meantime.
+		if !n.validatorManager.hasTrackedValidators(subnetID) {
+			// If this fails as well, the next periodic refresh loads them.
+			if err := n.validatorManager.UpdateTrackedValidatorSet(ctx, subnetID); err != nil {
+				n.logger.Warn("Failed to update validators of the Primary Network", zap.Error(err))
+			}
+		}
 		return
 	}
 	// Track the subnet. Update the validator set if we weren't already tracking it.
 	if !n.trackSubnet(subnetID) {
-		n.validatorManager.UpdateTrackedValidatorSet(ctx, subnetID)
+		// The subnet stays tracked if this fails, so the next periodic refresh loads its validators.
+		if err := n.validatorManager.UpdateTrackedValidatorSet(ctx, subnetID); err != nil {
+			n.logger.Warn("Failed to update validators of newly tracked subnet",
+				zap.Stringer("subnetID", subnetID),
+				zap.Error(err),
+			)
+		}
 	}
 }
 
 func (n *AppRequestNetwork) startUpdateTrackedValidators(ctx context.Context) {
 	// Fetch validators immediately when called, then refresh every validatorRefreshPeriod
-	n.updateTrackedValidatorSets(ctx)
-	ticker := time.NewTicker(n.validatorRefreshPeriod)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ticker.C:
-			n.updateTrackedValidatorSets(ctx)
-		case <-ctx.Done():
-			n.logger.Info("Stopping updating validator process...")
-			return
-		}
-	}
+	utils.RunPeriodically(ctx, n.validatorRefreshPeriod, n.updateTrackedValidatorSets)
+	n.logger.Info("Stopping updating validator process...")
 }
 
 // getAllSubnets returns the tracked subnets plus the primary network.

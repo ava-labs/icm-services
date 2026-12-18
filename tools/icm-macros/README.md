@@ -300,6 +300,8 @@ warning: no fuzz factory for `Receipts`: it needs a factory for `Receipt`, which
 
 A `method` that names a function that does not exist is reported by `solc`, against the `#[fuzz(method = ...)]` annotation that names it.
 
+A field that `#[pack(ignore)]` or `#[unpack(default)]` skips may not have a `method`. It is not in the bytes, so a value built for it could not come back from a round trip, and the macro reports an error.
+
 A call from one factory to another is qualified with the contract the callee is declared in, so a factory is only found from a contract that can see it, as with `pack` and `unpack`.
 
 ## Usage

@@ -26,7 +26,7 @@ const (
 
 var defaultLogLevel = logging.Info.String()
 
-const usageText = `
+const UsageText = `
 Usage:
 signature-aggregator --config-file path-to-config            Specifies the config file and start the signing service.
 signature-aggregator --version                               Display signature-aggregator version and exit.
@@ -51,10 +51,6 @@ type Config struct {
 	// convenience fields
 	trackedSubnets set.Set[ids.ID]
 	tlsCert        *tls.Certificate
-}
-
-func DisplayUsageText() {
-	fmt.Printf("%s\n", usageText)
 }
 
 // Validates the configuration

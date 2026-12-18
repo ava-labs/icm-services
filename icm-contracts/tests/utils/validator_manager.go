@@ -1343,7 +1343,8 @@ func InitiateAndCompleteEndInitialPoSValidation(
 	Expect(err).Should(BeNil())
 
 	// Deliver the Warp message to the P-Chain
-	pchainWallet.IssueSetL1ValidatorWeightTx(signedWarpMessage.Bytes())
+	_, err = pchainWallet.IssueSetL1ValidatorWeightTx(signedWarpMessage.Bytes())
+	Expect(err).Should(BeNil())
 	WaitForL1ToSeePChainHeight(ctx, pChainInfo, l1Info)
 	AdvanceProposerVM(ctx, l1Info, fundedKey, 5)
 
@@ -1534,7 +1535,8 @@ func InitiateAndCompleteEndPoSValidation(
 	Expect(err).Should(BeNil())
 
 	// Deliver the Warp message to the P-Chain
-	pchainWallet.IssueSetL1ValidatorWeightTx(signedWarpMessage.Bytes())
+	_, err = pchainWallet.IssueSetL1ValidatorWeightTx(signedWarpMessage.Bytes())
+	Expect(err).Should(BeNil())
 	WaitForL1ToSeePChainHeight(ctx, pChainInfo, l1Info)
 	AdvanceProposerVM(ctx, l1Info, fundedKey, 5)
 
@@ -1616,7 +1618,8 @@ func InitiateAndCompleteEndInitialPoAValidation(
 	Expect(err).Should(BeNil())
 
 	// Deliver the Warp message to the P-Chain
-	pchainWallet.IssueSetL1ValidatorWeightTx(signedWarpMessage.Bytes())
+	_, err = pchainWallet.IssueSetL1ValidatorWeightTx(signedWarpMessage.Bytes())
+	Expect(err).Should(BeNil())
 	WaitForL1ToSeePChainHeight(ctx, pChainInfo, l1Info)
 	AdvanceProposerVM(ctx, l1Info, ownerKey, 5)
 

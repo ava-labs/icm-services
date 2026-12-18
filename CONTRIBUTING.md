@@ -32,7 +32,7 @@ To start developing on with ICM Contracts, you'll need Solidity >= v0.8.30. [Fou
 
 ### Testing
 
-See [E2E Tests](./README.md#e2e-tests)
+See [E2E Tests](./icm-contracts/README.md#e2e-tests)
 
 #### Local
 

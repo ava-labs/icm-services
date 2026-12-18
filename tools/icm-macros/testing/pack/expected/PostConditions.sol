@@ -30,7 +30,7 @@ library PackMethods {
 
         bytes memory result = abi.encodePacked(abi.encodePacked(obj.addr));
         {
-            require(result.length == 20);
+            require(result.length == 20, "icm-macros: assertion failed");
         }
         return result;
         /* solhint-enable reason-string */
@@ -41,10 +41,10 @@ library PackMethods {
 
         bytes memory result = abi.encodePacked(abi.encodePacked(obj.data.length, obj.data));
         {
-            require(result.length > 0);
+            require(result.length > 0, "icm-macros: assertion failed");
         }
         {
-            require(result.length % 2 == 0);
+            require(result.length % 2 == 0, "icm-macros: assertion failed");
         }
         return result;
         /* solhint-enable reason-string */
@@ -55,7 +55,7 @@ library PackMethods {
 
         bytes memory result = abi.encodePacked(abi.encodePacked(obj.data.length, obj.data));
         {
-            require(result.length == 48);
+            require(result.length == 48, "icm-macros: assertion failed");
         }
         return result;
         /* solhint-enable reason-string */
@@ -65,7 +65,7 @@ library PackMethods {
         /* solhint-disable reason-string */
         bytes memory result = abi.encodePacked(obj);
         {
-            require(result.length == 1);
+            require(result.length == 1, "icm-macros: assertion failed");
         }
         return result;
         /* solhint-enable reason-string */

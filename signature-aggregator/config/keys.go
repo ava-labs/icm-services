@@ -3,20 +3,6 @@
 
 package config
 
-const (
-	// Command line option keys
-	ConfigFileKey = "config-file"
-	VersionKey    = "version"
-	HelpKey       = "help"
-
-	// Environment variable keys
-	ConfigFileEnvKey = "CONFIG_FILE"
-
-	// Top-level configuration keys
-	LogLevelKey                      = "log-level"
-	APIPortKey                       = "api-port"
-	MetricsPortKey                   = "metrics-port"
-	SignatureCacheSizeKey            = "signature-cache-size"
-	MaxPChainLookbackKey             = "max-p-chain-lookback"
-	ValidatorRefreshPeriodSecondsKey = "validator-refresh-period-seconds"
-)
+// Top-level configuration key specific to the signature aggregator. The command line keys and
+// the configuration keys it shares with the relayer are in the common config package.
+const MaxPChainLookbackKey = "max-p-chain-lookback"
