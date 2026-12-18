@@ -13,8 +13,8 @@ reforge = { git = "https://github.com/ava-labs/reforge", rev = "1decafcd0542354d
 serde = { version = "1", features = ["derive"] }
 solar = {package = "solar-compiler", version = "=0.1.8", default-features = false }
 # The templates of the generated test files, which are plain text and need nothing beyond the core.
-tera = { version = "1", default-features = false }
-toml = "0.9"
+tera = { version = "2", default-features = false }
+toml = "1.1"
 
 [patch.crates-io]
 ## solar
