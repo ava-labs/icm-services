@@ -171,7 +171,7 @@ The configuration options are grouped as follows:
 
 `"signature-cache-size": unsigned integer`
 
-- The maximum number of Warp messages for which the relayer caches the validator signatures it has collected. Once the cache is full, the least recently used message is evicted. Defaults to `1048576`.
+- The maximum number of Warp messages for which the relayer caches the validator signatures it has collected. Once the cache is full, the least recently used message is evicted. Defaults to `1048576`. Whatever this is set to, the cache keeps at most 256 signatures per message and takes at most 64 MiB of memory, evicting the least recently used messages first. That is room for about 1,600 messages with 256 signatures each, or about 89,000 messages with one signature each.
 
 #### Avalanche API nodes
 
