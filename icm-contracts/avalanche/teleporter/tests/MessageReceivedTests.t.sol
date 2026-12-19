@@ -8,13 +8,6 @@ pragma solidity 0.8.30;
 import {TeleporterMessengerTest, TeleporterMessageReceipt} from "./TeleporterMessengerTest.t.sol";
 
 contract MessageReceivedTest is TeleporterMessengerTest {
-    // The state of the contract gets reset before each
-    // test is run, with the `setUp()` function being called
-    // each time after deployment.
-    function setUp() public virtual override {
-        TeleporterMessengerTest.setUp();
-    }
-
     function testReceivedMessage() public {
         // Mock receiving a message from another L1.
         address relayerRewardAddress = 0xA66884fAdC0D4d7B7eedcF61Eb863Ff413bB6234;

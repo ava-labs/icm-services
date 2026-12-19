@@ -20,13 +20,6 @@ contract ReceiveCrossChainMessagedTest is TeleporterMessengerTest {
     bytes public constant DEFAULT_MESSAGE_PAYLOAD =
         hex"cafebabe11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff11223344556677889900aabbccddeeffdeadbeef";
 
-    // The state of the contract gets reset before each
-    // test is run, with the `setUp()` function being called
-    // each time after deployment.
-    function setUp() public virtual override {
-        TeleporterMessengerTest.setUp();
-    }
-
     function testSuccess() public {
         // This test contract must be an allowed relayer since it is what
         // will call receiveCrossChainMessage.
@@ -108,6 +101,13 @@ contract ReceiveCrossChainMessagedTest is TeleporterMessengerTest {
         receipt = teleporterMessenger.getReceiptAtIndex(DEFAULT_SOURCE_BLOCKCHAIN_ID, 1);
         assertEq(receipt.receivedMessageNonce, messageToReceive.messageNonce);
         assertEq(receipt.relayerRewardAddress, DEFAULT_RELAYER_REWARD_ADDRESS);
+    }
+
+    function testEmptyReceiptQueue() public {
+        assertEq(teleporterMessenger.getReceiptQueueSize(DEFAULT_DESTINATION_BLOCKCHAIN_ID), 0);
+
+        vm.expectRevert("ReceiptQueue: index out of bounds");
+        teleporterMessenger.getReceiptAtIndex(DEFAULT_DESTINATION_BLOCKCHAIN_ID, 0);
     }
 
     function testNoValidMessage() public {

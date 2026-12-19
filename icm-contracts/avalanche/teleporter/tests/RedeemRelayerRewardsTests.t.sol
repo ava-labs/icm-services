@@ -20,13 +20,6 @@ contract RedeemRelayerRewardsTest is TeleporterMessengerTest {
         address relayerRewardAddress;
     }
 
-    // The state of the contract gets reset before each
-    // test is run, with the `setUp()` function being called
-    // each time after deployment.
-    function setUp() public virtual override {
-        TeleporterMessengerTest.setUp();
-    }
-
     function testZeroRewardBalance() public {
         vm.expectRevert(_formatTeleporterErrorMessage("no reward to redeem"));
         teleporterMessenger.redeemRelayerRewards(address(_mockFeeAsset));

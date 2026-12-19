@@ -15,13 +15,6 @@ import {
 } from "./TeleporterMessengerTest.t.sol";
 
 contract GetOutstandingReceiptsToSendTest is TeleporterMessengerTest {
-    // The state of the contract gets reset before each
-    // test is run, with the `setUp()` function being called
-    // each time after deployment.
-    function setUp() public virtual override {
-        TeleporterMessengerTest.setUp();
-    }
-
     // getOutstandingReceipts to send is private to the teleporter contract, but we can test
     // its correctness by looking at the receipts included in messages that are submitted to be
     // sent. First, mock receiving 3 messages such that we have 3 outstanding receipts. Then, send
@@ -42,79 +35,14 @@ contract GetOutstandingReceiptsToSendTest is TeleporterMessengerTest {
             TeleporterMessageReceipt(94, 0xdc00AB1cF6942cE0891eF1AC5ff686833Fa0C542);
 
         // Mock receiving each of the messages corresponding to the receipts.
-        for (uint256 i; i < expectedReceipts.length; ++i) {
-            _receiveTestMessage(
-                blockchainID,
-                expectedReceipts[i].receivedMessageNonce,
-                expectedReceipts[i].relayerRewardAddress,
-                new TeleporterMessageReceipt[](0)
-            );
-        }
+        _receiveMessagesForReceipts(blockchainID, expectedReceipts);
 
         // Now that we have "received" 3 mock messages, when we send a message back to the
         // other chain, we should expect to see the 3 receipts included in the message metadata.
-        TeleporterMessage memory expectedMessage =
-            _createMockTeleporterMessage(_getNextMessageNonce(), hex"deadbeef");
-        expectedMessage.receipts = expectedReceipts;
-        expectedMessage.destinationBlockchainID = blockchainID;
-        bytes32 expectedMessageID = teleporterMessenger.calculateMessageID(
-            DEFAULT_DESTINATION_BLOCKCHAIN_ID,
-            expectedMessage.destinationBlockchainID,
-            expectedMessage.messageNonce
-        );
-        TeleporterFeeInfo memory feeInfo = TeleporterFeeInfo(address(0), 0);
-        TeleporterMessageInput memory messageInput = TeleporterMessageInput({
-            destinationBlockchainID: expectedMessage.destinationBlockchainID,
-            destinationAddress: expectedMessage.destinationAddress,
-            feeInfo: feeInfo,
-            requiredGasLimit: expectedMessage.requiredGasLimit,
-            allowedRelayerAddresses: expectedMessage.allowedRelayerAddresses,
-            message: expectedMessage.message
-        });
-
-        vm.mockCall(
-            WARP_PRECOMPILE_ADDRESS,
-            abi.encode(IWarpMessenger.sendWarpMessage.selector),
-            abi.encode(expectedMessageID)
-        );
-
-        // Expect the exact message to be passed to the precompile.
-        vm.expectCall(
-            WARP_PRECOMPILE_ADDRESS,
-            abi.encodeCall(IWarpMessenger.sendWarpMessage, (abi.encode(expectedMessage)))
-        );
-
-        // Expect the SendCrossChainMessage event to be emitted.
-        vm.expectEmit(true, true, true, true, address(teleporterMessenger));
-        emit SendCrossChainMessage(
-            expectedMessageID, messageInput.destinationBlockchainID, expectedMessage, feeInfo
-        );
-
-        // Submit the message.
-        teleporterMessenger.sendCrossChainMessage(messageInput);
+        _sendMessageExpectingReceipts(blockchainID, expectedReceipts);
 
         // Submit another message to be sent to check that it does not contain any more receipts.
-        TeleporterMessage memory nextExpectedMessage =
-            _createMockTeleporterMessage(_getNextMessageNonce(), hex"deadbeef");
-        nextExpectedMessage.destinationBlockchainID = blockchainID;
-        vm.expectCall(
-            WARP_PRECOMPILE_ADDRESS,
-            abi.encodeCall(IWarpMessenger.sendWarpMessage, (abi.encode(nextExpectedMessage)))
-        );
-        vm.expectEmit(true, true, true, true, address(teleporterMessenger));
-        emit SendCrossChainMessage(
-            teleporterMessenger.calculateMessageID(
-                DEFAULT_DESTINATION_BLOCKCHAIN_ID,
-                nextExpectedMessage.destinationBlockchainID,
-                nextExpectedMessage.messageNonce
-            ),
-            messageInput.destinationBlockchainID,
-            nextExpectedMessage,
-            feeInfo
-        );
-
-        // Submit the new message.
-        teleporterMessenger.sendCrossChainMessage(messageInput);
+        _sendMessageExpectingReceipts(blockchainID, new TeleporterMessageReceipt[](0));
     }
 
     // Test that when there are more than the maximum limit of receipts to include in a message (5),
@@ -145,33 +73,49 @@ contract GetOutstandingReceiptsToSendTest is TeleporterMessengerTest {
             TeleporterMessageReceipt(80, 0xdc00AB1cF6942cE0891eF1AC5ff686833Fa0C542);
 
         // Mock receiving each of the messages corresponding to the receipts.
-        for (uint256 i; i < expectedReceiptsBatch1.length; ++i) {
-            _receiveTestMessage(
-                blockchainID,
-                expectedReceiptsBatch1[i].receivedMessageNonce,
-                expectedReceiptsBatch1[i].relayerRewardAddress,
-                new TeleporterMessageReceipt[](0)
-            );
-        }
-        for (uint256 i; i < expectedReceiptsBatch2.length; ++i) {
-            _receiveTestMessage(
-                blockchainID,
-                expectedReceiptsBatch2[i].receivedMessageNonce,
-                expectedReceiptsBatch2[i].relayerRewardAddress,
-                new TeleporterMessageReceipt[](0)
-            );
-        }
+        _receiveMessagesForReceipts(blockchainID, expectedReceiptsBatch1);
+        _receiveMessagesForReceipts(blockchainID, expectedReceiptsBatch2);
 
         // Now that we have "received" 7 mock messages, when we send a message back to the
         // other chain, we should expect to see the 5 receipts included in the message metadata because
         // that is the max receipt batch size limit.
+        _sendMessageExpectingReceipts(blockchainID, expectedReceiptsBatch1);
+
+        // Submit another message to be sent to check that it contains the remaining 2 receipts to be sent.
+        _sendMessageExpectingReceipts(blockchainID, expectedReceiptsBatch2);
+    }
+
+    // Mocks receiving, from the given blockchain, each of the messages that the receipts are for.
+    function _receiveMessagesForReceipts(
+        bytes32 blockchainID,
+        TeleporterMessageReceipt[] memory receipts
+    ) private {
+        for (uint256 i; i < receipts.length; ++i) {
+            _receiveTestMessage(
+                blockchainID,
+                receipts[i].receivedMessageNonce,
+                receipts[i].relayerRewardAddress,
+                new TeleporterMessageReceipt[](0)
+            );
+        }
+    }
+
+    // Sends a message to the given blockchain, and checks that it carries exactly the given
+    // receipts.
+    function _sendMessageExpectingReceipts(
+        bytes32 blockchainID,
+        TeleporterMessageReceipt[] memory expectedReceipts
+    ) private {
         TeleporterMessage memory expectedMessage =
             _createMockTeleporterMessage(_getNextMessageNonce(), hex"deadbeef");
-        expectedMessage.receipts = expectedReceiptsBatch1;
+        expectedMessage.receipts = expectedReceipts;
         expectedMessage.destinationBlockchainID = blockchainID;
+        bytes32 expectedMessageID = teleporterMessenger.calculateMessageID(
+            DEFAULT_DESTINATION_BLOCKCHAIN_ID, blockchainID, expectedMessage.messageNonce
+        );
         TeleporterFeeInfo memory feeInfo = TeleporterFeeInfo(address(0), 0);
         TeleporterMessageInput memory messageInput = TeleporterMessageInput({
-            destinationBlockchainID: expectedMessage.destinationBlockchainID,
+            destinationBlockchainID: blockchainID,
             destinationAddress: expectedMessage.destinationAddress,
             feeInfo: feeInfo,
             requiredGasLimit: expectedMessage.requiredGasLimit,
@@ -182,7 +126,7 @@ contract GetOutstandingReceiptsToSendTest is TeleporterMessengerTest {
         vm.mockCall(
             WARP_PRECOMPILE_ADDRESS,
             abi.encode(IWarpMessenger.sendWarpMessage.selector),
-            abi.encode(bytes32(0))
+            abi.encode(expectedMessageID)
         );
 
         // Expect the exact message to be passed to the precompile.
@@ -193,42 +137,8 @@ contract GetOutstandingReceiptsToSendTest is TeleporterMessengerTest {
 
         // Expect the SendCrossChainMessage event to be emitted.
         vm.expectEmit(true, true, true, true, address(teleporterMessenger));
-        emit SendCrossChainMessage(
-            teleporterMessenger.calculateMessageID(
-                DEFAULT_DESTINATION_BLOCKCHAIN_ID,
-                expectedMessage.destinationBlockchainID,
-                expectedMessage.messageNonce
-            ),
-            messageInput.destinationBlockchainID,
-            expectedMessage,
-            feeInfo
-        );
+        emit SendCrossChainMessage(expectedMessageID, blockchainID, expectedMessage, feeInfo);
 
-        // Submit the message.
-        teleporterMessenger.sendCrossChainMessage(messageInput);
-
-        // Submit another message to be sent to check that it contains the remaining 2 receipts to be sent.
-        TeleporterMessage memory nextExpectedMessage =
-            _createMockTeleporterMessage(_getNextMessageNonce(), hex"deadbeef");
-        nextExpectedMessage.receipts = expectedReceiptsBatch2;
-        nextExpectedMessage.destinationBlockchainID = blockchainID;
-        vm.expectCall(
-            WARP_PRECOMPILE_ADDRESS,
-            abi.encodeCall(IWarpMessenger.sendWarpMessage, (abi.encode(nextExpectedMessage)))
-        );
-        vm.expectEmit(true, true, true, true, address(teleporterMessenger));
-        emit SendCrossChainMessage(
-            teleporterMessenger.calculateMessageID(
-                DEFAULT_DESTINATION_BLOCKCHAIN_ID,
-                nextExpectedMessage.destinationBlockchainID,
-                nextExpectedMessage.messageNonce
-            ),
-            messageInput.destinationBlockchainID,
-            nextExpectedMessage,
-            feeInfo
-        );
-
-        // Submit the new message.
         teleporterMessenger.sendCrossChainMessage(messageInput);
     }
 }

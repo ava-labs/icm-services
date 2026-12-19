@@ -33,28 +33,43 @@ contract TeleporterRegistryAppTest is
         NonReentrantTest.setUp();
     }
 
-    function testZeroRegistryAddress() public virtual {
-        vm.expectRevert(_formatErrorMessage("zero Teleporter registry address"));
-        app = new ExampleRegistryApp(address(0), 0);
+    function testZeroRegistryAddress() public {
+        _invalidDeployment(address(0), 0, _formatErrorMessage("zero Teleporter registry address"));
     }
 
-    function testInvalidRegistryAddress() public virtual {
+    function testInvalidRegistryAddress() public {
         // Create a new Teleporter registry with no registered Teleporters
-        TeleporterRegistry teleporterRegistry =
-            new TeleporterRegistry(new ProtocolRegistryEntry[](0));
-        vm.expectRevert(_formatErrorMessage("invalid Teleporter registry"));
-        app = new ExampleRegistryApp(address(teleporterRegistry), 0);
+        TeleporterRegistry emptyRegistry = new TeleporterRegistry(new ProtocolRegistryEntry[](0));
+        _invalidDeployment(
+            address(emptyRegistry), 0, _formatErrorMessage("invalid Teleporter registry")
+        );
     }
 
-    function testGreaterThanLatestVersion() public virtual {
-        uint256 minTeleporterVersion = teleporterRegistry.latestVersion() + 1;
-        vm.expectRevert(_formatErrorMessage("invalid Teleporter version"));
-        app = new ExampleRegistryApp(address(teleporterRegistry), minTeleporterVersion);
+    function testGreaterThanLatestVersion() public {
+        _invalidDeployment(
+            address(teleporterRegistry),
+            teleporterRegistry.latestVersion() + 1,
+            _formatErrorMessage("invalid Teleporter version")
+        );
     }
 
-    function testZeroMinTeleporterVersion() public virtual {
-        vm.expectRevert(_formatErrorMessage("not greater than current minimum version"));
-        app = new ExampleRegistryApp(address(teleporterRegistry), 0);
+    function testZeroMinTeleporterVersion() public {
+        _invalidDeployment(
+            address(teleporterRegistry),
+            0,
+            _formatErrorMessage("not greater than current minimum version")
+        );
+    }
+
+    // Deploys a new app with the given registry and minimum Teleporter version, and expects
+    // that to revert.
+    function _invalidDeployment(
+        address registryAddress,
+        uint256 minTeleporterVersion,
+        bytes memory expectedErrorMessage
+    ) internal virtual {
+        vm.expectRevert(expectedErrorMessage);
+        new ExampleRegistryApp(registryAddress, minTeleporterVersion);
     }
 }
 
@@ -66,42 +81,21 @@ contract TeleporterRegistryAppUpgradeableTest is TeleporterRegistryAppTest {
         app = ExampleRegistryApp(address(upgradeableApp));
     }
 
-    function testZeroRegistryAddress() public override {
-        ExampleRegistryAppUpgradeable upgradeableApp = new ExampleRegistryAppUpgradeable();
-        vm.expectRevert(_formatErrorMessage("zero Teleporter registry address"));
-        upgradeableApp.initialize(address(0), 0);
-    }
-
-    function testInvalidRegistryAddress() public override {
-        ExampleRegistryAppUpgradeable upgradeableApp = new ExampleRegistryAppUpgradeable();
-
-        // Create a new Teleporter registry with no registered Teleporters
-        TeleporterRegistry teleporterRegistry =
-            new TeleporterRegistry(new ProtocolRegistryEntry[](0));
-        vm.expectRevert(_formatErrorMessage("invalid Teleporter registry"));
-        upgradeableApp.initialize(address(teleporterRegistry), 0);
-    }
-
-    function testGreaterThanLatestVersion() public override {
-        ExampleRegistryAppUpgradeable upgradeableApp = new ExampleRegistryAppUpgradeable();
-
-        uint256 minTeleporterVersion = teleporterRegistry.latestVersion() + 1;
-        vm.expectRevert(_formatErrorMessage("invalid Teleporter version"));
-        upgradeableApp.initialize(address(teleporterRegistry), minTeleporterVersion);
-    }
-
-    function testZeroMinTeleporterVersion() public override {
-        ExampleRegistryAppUpgradeable upgradeableApp = new ExampleRegistryAppUpgradeable();
-
-        vm.expectRevert(_formatErrorMessage("not greater than current minimum version"));
-        upgradeableApp.initialize(address(teleporterRegistry), 0);
-    }
-
     function testStorageSlot() public {
         assertEq(
             _erc7201StorageSlot("TeleporterRegistryApp"),
             new ExampleRegistryAppUpgradeable().TELEPORTER_REGISTRY_APP_STORAGE_LOCATION()
         );
+    }
+
+    function _invalidDeployment(
+        address registryAddress,
+        uint256 minTeleporterVersion,
+        bytes memory expectedErrorMessage
+    ) internal override {
+        ExampleRegistryAppUpgradeable upgradeableApp = new ExampleRegistryAppUpgradeable();
+        vm.expectRevert(expectedErrorMessage);
+        upgradeableApp.initialize(registryAddress, minTeleporterVersion);
     }
 
     function _erc7201StorageSlot(

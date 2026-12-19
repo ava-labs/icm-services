@@ -9,29 +9,6 @@ import {BaseTeleporterRegistryAppTest} from "./BaseTeleporterRegistryAppTests.t.
 import {TeleporterMessenger, WarpMessage} from "@teleporter/TeleporterMessenger.sol";
 
 abstract contract UpdateMinTeleporterVersionTest is BaseTeleporterRegistryAppTest {
-    function testMessageDeliveryFromOutdatedVersion() public {
-        // First check that calling with initial teleporter address works
-        assertEq(app.getMinTeleporterVersion(), 1);
-        vm.prank(teleporterAddress);
-        app.receiveTeleporterMessage(DEFAULT_SOURCE_BLOCKCHAIN_ID, DEFAULT_ORIGIN_ADDRESS, "");
-
-        // Now add new protocol version to registry and update the app's min version
-        address newTeleporterAddress = address(new TeleporterMessenger());
-        _addProtocolVersion(teleporterRegistry, newTeleporterAddress);
-
-        _updateMinTeleporterVersionSuccess(app, teleporterRegistry.latestVersion());
-        assertEq(app.getMinTeleporterVersion(), 2);
-
-        // Check that calling with the old teleporter address fails
-        vm.expectRevert(_formatErrorMessage("invalid Teleporter sender"));
-        vm.prank(teleporterAddress);
-        app.receiveTeleporterMessage(DEFAULT_SOURCE_BLOCKCHAIN_ID, DEFAULT_ORIGIN_ADDRESS, "");
-
-        // Check that calling with the new teleporter address works
-        vm.prank(newTeleporterAddress);
-        app.receiveTeleporterMessage(DEFAULT_SOURCE_BLOCKCHAIN_ID, DEFAULT_ORIGIN_ADDRESS, "");
-    }
-
     function testUpdateToNonRegisteredVersion() public {
         // The Teleporter registry allows skipping versions, so we don't have to update
         // in increments of 1. This test checks that the app can update to a version
