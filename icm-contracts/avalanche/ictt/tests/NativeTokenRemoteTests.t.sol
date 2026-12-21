@@ -6,22 +6,16 @@
 pragma solidity 0.8.30;
 
 import {TokenRemoteTest} from "./TokenRemoteTests.t.sol";
+import {TokenTransferrerTest} from "./TokenTransferrerTests.t.sol";
 import {NativeTokenTransferrerTest} from "./NativeTokenTransferrerTests.t.sol";
-import {INativeSendAndCallReceiver} from "../interfaces/INativeSendAndCallReceiver.sol";
 import {TokenRemote} from "../TokenRemote/TokenRemote.sol";
 import {NativeTokenRemoteUpgradeable} from "../TokenRemote/NativeTokenRemoteUpgradeable.sol";
 import {NativeTokenRemote} from "../TokenRemote/NativeTokenRemote.sol";
 import {TokenRemoteSettings} from "../TokenRemote/interfaces/ITokenRemote.sol";
 import {INativeMinter} from "@subnet-evm/INativeMinter.sol";
-import {
-    ITeleporterMessenger,
-    TeleporterMessageInput,
-    TeleporterFeeInfo
-} from "@teleporter/ITeleporterMessenger.sol";
 import {SendTokensInput} from "../interfaces/ITokenTransferrer.sol";
 import {IERC20} from "@openzeppelin/contracts@5.1.0/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts@5.1.0/token/ERC20/utils/SafeERC20.sol";
-import {ExampleERC20} from "@mocks/ExampleERC20.sol";
 import {ICMInitializable} from "@utilities/ICMInitializable.sol";
 import {Initializable} from "@openzeppelin/contracts@5.1.0/proxy/utils/Initializable.sol";
 
@@ -35,7 +29,7 @@ contract NativeTokenRemoteTest is NativeTokenTransferrerTest, TokenRemoteTest {
     event ReportBurnedTxFees(bytes32 indexed teleporterMessageID, uint256 feesBurned);
 
     function setUp() public override {
-        TokenRemoteTest.setUp();
+        super.setUp();
 
         tokenHomeDecimals = 6;
         app = NativeTokenRemoteUpgradeable(payable(address(_createNewRemoteInstance())));
@@ -51,14 +45,7 @@ contract NativeTokenRemoteTest is NativeTokenTransferrerTest, TokenRemoteTest {
      */
     function testNonUpgradeableInitialization() public {
         app = new NativeTokenRemote({
-            settings: TokenRemoteSettings({
-                teleporterRegistryAddress: MOCK_TELEPORTER_REGISTRY_ADDRESS,
-                teleporterManager: address(this),
-                minTeleporterVersion: 1,
-                tokenHomeBlockchainID: DEFAULT_TOKEN_HOME_BLOCKCHAIN_ID,
-                tokenHomeAddress: DEFAULT_TOKEN_HOME_ADDRESS,
-                tokenHomeDecimals: tokenHomeDecimals
-            }),
+            settings: _defaultSettings(),
             nativeAssetSymbol: DEFAULT_SYMBOL,
             initialReserveImbalance: _DEFAULT_INITIAL_RESERVE_IMBALANCE,
             burnedFeesReportingRewardPercentage: _DEFAULT_BURN_FEE_REWARDS_PERCENTAGE
@@ -70,14 +57,7 @@ contract NativeTokenRemoteTest is NativeTokenTransferrerTest, TokenRemoteTest {
         app = new NativeTokenRemoteUpgradeable(ICMInitializable.Disallowed);
         vm.expectRevert(abi.encodeWithSelector(Initializable.InvalidInitialization.selector));
         app.initialize({
-            settings: TokenRemoteSettings({
-                teleporterRegistryAddress: MOCK_TELEPORTER_REGISTRY_ADDRESS,
-                teleporterManager: address(this),
-                minTeleporterVersion: 1,
-                tokenHomeBlockchainID: DEFAULT_TOKEN_HOME_BLOCKCHAIN_ID,
-                tokenHomeAddress: DEFAULT_TOKEN_HOME_ADDRESS,
-                tokenHomeDecimals: tokenHomeDecimals
-            }),
+            settings: _defaultSettings(),
             nativeAssetSymbol: DEFAULT_SYMBOL,
             initialReserveImbalance: _DEFAULT_INITIAL_RESERVE_IMBALANCE,
             burnedFeesReportingRewardPercentage: _DEFAULT_BURN_FEE_REWARDS_PERCENTAGE
@@ -85,72 +65,24 @@ contract NativeTokenRemoteTest is NativeTokenTransferrerTest, TokenRemoteTest {
     }
 
     function testZeroInitialReserveImbalance() public {
-        _invalidInitialization({
-            settings: TokenRemoteSettings({
-                teleporterRegistryAddress: MOCK_TELEPORTER_REGISTRY_ADDRESS,
-                teleporterManager: address(this),
-                minTeleporterVersion: 1,
-                tokenHomeBlockchainID: DEFAULT_TOKEN_HOME_BLOCKCHAIN_ID,
-                tokenHomeAddress: DEFAULT_TOKEN_HOME_ADDRESS,
-                tokenHomeDecimals: tokenHomeDecimals
-            }),
+        app = new NativeTokenRemoteUpgradeable(ICMInitializable.Allowed);
+        vm.expectRevert("NativeTokenRemote: zero initial reserve imbalance");
+        app.initialize({
+            settings: _defaultSettings(),
             nativeAssetSymbol: DEFAULT_SYMBOL,
             initialReserveImbalance: 0,
-            burnedFeesReportingRewardPercentage: _DEFAULT_BURN_FEE_REWARDS_PERCENTAGE,
-            expectedErrorMessage: "NativeTokenRemote: zero initial reserve imbalance"
+            burnedFeesReportingRewardPercentage: _DEFAULT_BURN_FEE_REWARDS_PERCENTAGE
         });
     }
 
     function testInvalidBurnedRewardPercentage() public {
-        _invalidInitialization({
-            settings: TokenRemoteSettings({
-                teleporterRegistryAddress: MOCK_TELEPORTER_REGISTRY_ADDRESS,
-                teleporterManager: address(this),
-                minTeleporterVersion: 1,
-                tokenHomeBlockchainID: DEFAULT_TOKEN_HOME_BLOCKCHAIN_ID,
-                tokenHomeAddress: DEFAULT_TOKEN_HOME_ADDRESS,
-                tokenHomeDecimals: tokenHomeDecimals
-            }),
+        app = new NativeTokenRemoteUpgradeable(ICMInitializable.Allowed);
+        vm.expectRevert("NativeTokenRemote: invalid percentage");
+        app.initialize({
+            settings: _defaultSettings(),
             nativeAssetSymbol: DEFAULT_SYMBOL,
             initialReserveImbalance: _DEFAULT_INITIAL_RESERVE_IMBALANCE,
-            burnedFeesReportingRewardPercentage: 100,
-            expectedErrorMessage: "NativeTokenRemote: invalid percentage"
-        });
-    }
-
-    function testZeroTokenHomeBlockchainID() public {
-        _invalidInitialization({
-            settings: TokenRemoteSettings({
-                teleporterRegistryAddress: MOCK_TELEPORTER_REGISTRY_ADDRESS,
-                teleporterManager: address(this),
-                minTeleporterVersion: 1,
-                tokenHomeBlockchainID: bytes32(0),
-                tokenHomeAddress: DEFAULT_TOKEN_HOME_ADDRESS,
-                tokenHomeDecimals: tokenHomeDecimals
-            }),
-            nativeAssetSymbol: DEFAULT_SYMBOL,
-            initialReserveImbalance: _DEFAULT_INITIAL_RESERVE_IMBALANCE,
-            burnedFeesReportingRewardPercentage: _DEFAULT_BURN_FEE_REWARDS_PERCENTAGE,
-            expectedErrorMessage: _formatErrorMessage("zero token home blockchain ID")
-        });
-    }
-
-    function testDeployToSameBlockchain() public {
-        _invalidInitialization({
-            settings: TokenRemoteSettings({
-                teleporterRegistryAddress: MOCK_TELEPORTER_REGISTRY_ADDRESS,
-                teleporterManager: address(this),
-                minTeleporterVersion: 1,
-                tokenHomeBlockchainID: DEFAULT_TOKEN_REMOTE_BLOCKCHAIN_ID,
-                tokenHomeAddress: DEFAULT_TOKEN_HOME_ADDRESS,
-                tokenHomeDecimals: tokenHomeDecimals
-            }),
-            nativeAssetSymbol: DEFAULT_SYMBOL,
-            initialReserveImbalance: _DEFAULT_INITIAL_RESERVE_IMBALANCE,
-            burnedFeesReportingRewardPercentage: _DEFAULT_BURN_FEE_REWARDS_PERCENTAGE,
-            expectedErrorMessage: _formatErrorMessage(
-                "cannot deploy to same blockchain as token home"
-            )
+            burnedFeesReportingRewardPercentage: 100
         });
     }
 
@@ -185,26 +117,6 @@ contract NativeTokenRemoteTest is NativeTokenTransferrerTest, TokenRemoteTest {
         _sendSingleHopSendSuccess(1e15, 0);
     }
 
-    function testSendWithSeparateFeeAsset() public {
-        uint256 amount = 2e15;
-        uint256 feeAmount = 100;
-        ExampleERC20 separateFeeAsset = new ExampleERC20();
-        SendTokensInput memory input = _createDefaultSendTokensInput();
-        input.primaryFeeTokenAddress = address(separateFeeAsset);
-        input.primaryFee = feeAmount;
-
-        IERC20(separateFeeAsset).safeIncreaseAllowance(address(app), feeAmount);
-        vm.expectCall(
-            address(separateFeeAsset),
-            abi.encodeCall(IERC20.transferFrom, (address(this), address(app), feeAmount))
-        );
-
-        _checkExpectedTeleporterCallsForSend(_createSingleHopTeleporterMessageInput(input, amount));
-        vm.expectEmit(true, true, true, true, address(app));
-        emit TokensSent(_MOCK_MESSAGE_ID, address(this), input, amount);
-        _send(input, amount);
-    }
-
     function testTotalNativeAssetSupply() public {
         uint256 initialTotalMinted = app.getTotalMinted();
         uint256 initialExpectedBalance = _DEFAULT_INITIAL_RESERVE_IMBALANCE + initialTotalMinted;
@@ -227,34 +139,6 @@ contract NativeTokenRemoteTest is NativeTokenTransferrerTest, TokenRemoteTest {
         app.deposit{value: 2}();
         assertEq(app.totalNativeAssetSupply(), 1);
         assertEq(app.totalSupply(), 2);
-    }
-
-    function testTransferToHome() public {
-        SendTokensInput memory input = _createDefaultSendTokensInput();
-        uint256 amount = _DEFAULT_TRANSFER_AMOUNT;
-        vm.expectEmit(true, true, true, true, address(app));
-        emit TokensSent({
-            teleporterMessageID: _MOCK_MESSAGE_ID,
-            sender: address(this),
-            input: input,
-            amount: amount
-        });
-
-        TeleporterMessageInput memory expectedMessageInput = TeleporterMessageInput({
-            destinationBlockchainID: input.destinationBlockchainID,
-            destinationAddress: input.destinationTokenTransferrerAddress,
-            feeInfo: TeleporterFeeInfo({feeTokenAddress: address(app), amount: input.primaryFee}),
-            requiredGasLimit: input.requiredGasLimit,
-            allowedRelayerAddresses: new address[](0),
-            message: _encodeSingleHopSendMessage(amount, input.recipient)
-        });
-
-        vm.expectCall(
-            MOCK_TELEPORTER_MESSENGER_ADDRESS,
-            abi.encodeCall(ITeleporterMessenger.sendCrossChainMessage, (expectedMessageInput))
-        );
-        // solhint-disable-next-line check-send-result
-        app.send{value: amount}(input);
     }
 
     function testReceiveSendAndCallFailureInsufficientValue() public {
@@ -300,20 +184,7 @@ contract NativeTokenRemoteTest is NativeTokenTransferrerTest, TokenRemoteTest {
         vm.deal(app.BURNED_TX_FEES_ADDRESS(), initialBurnedTxFeeAmount);
 
         _setUpMockMint(address(app), expectedReward);
-        TeleporterMessageInput memory expectedMessageInput = _createSingleHopTeleporterMessageInput(
-            SendTokensInput({
-                destinationBlockchainID: app.getTokenHomeBlockchainID(),
-                destinationTokenTransferrerAddress: app.getTokenHomeAddress(),
-                recipient: app.HOME_CHAIN_BURN_ADDRESS(),
-                primaryFeeTokenAddress: address(app),
-                primaryFee: expectedReward,
-                secondaryFee: 0,
-                requiredGasLimit: DEFAULT_REQUIRED_GAS_LIMIT,
-                multiHopFallback: address(0)
-            }),
-            expectedReportedAmount
-        );
-        _checkExpectedTeleporterCallsForSend(expectedMessageInput);
+        _checkExpectedBurnedTxFeesReport(expectedReward, expectedReportedAmount);
         app.reportBurnedTxFees(DEFAULT_REQUIRED_GAS_LIMIT);
 
         // Calling it again should revert since no additional amount as been burned.
@@ -327,20 +198,7 @@ contract NativeTokenRemoteTest is NativeTokenTransferrerTest, TokenRemoteTest {
         vm.deal(app.BURNED_TX_FEES_ADDRESS(), initialBurnedTxFeeAmount + additionalBurnTxFeeAmount);
 
         _setUpMockMint(address(app), expectedReward);
-        expectedMessageInput = _createSingleHopTeleporterMessageInput(
-            SendTokensInput({
-                destinationBlockchainID: app.getTokenHomeBlockchainID(),
-                destinationTokenTransferrerAddress: app.getTokenHomeAddress(),
-                recipient: app.HOME_CHAIN_BURN_ADDRESS(),
-                primaryFeeTokenAddress: address(app),
-                primaryFee: expectedReward,
-                secondaryFee: 0,
-                requiredGasLimit: DEFAULT_REQUIRED_GAS_LIMIT,
-                multiHopFallback: address(0)
-            }),
-            expectedReportedAmount
-        );
-        _checkExpectedTeleporterCallsForSend(expectedMessageInput);
+        _checkExpectedBurnedTxFeesReport(expectedReward, expectedReportedAmount);
         app.reportBurnedTxFees(DEFAULT_REQUIRED_GAS_LIMIT);
     }
 
@@ -348,14 +206,7 @@ contract NativeTokenRemoteTest is NativeTokenTransferrerTest, TokenRemoteTest {
         // Create a new TokenRemote instance with no rewards for reporting burned fees.
         app = new NativeTokenRemoteUpgradeable(ICMInitializable.Allowed);
         app.initialize({
-            settings: TokenRemoteSettings({
-                teleporterRegistryAddress: MOCK_TELEPORTER_REGISTRY_ADDRESS,
-                teleporterManager: address(this),
-                minTeleporterVersion: 1,
-                tokenHomeBlockchainID: DEFAULT_TOKEN_HOME_BLOCKCHAIN_ID,
-                tokenHomeAddress: DEFAULT_TOKEN_HOME_ADDRESS,
-                tokenHomeDecimals: tokenHomeDecimals
-            }),
+            settings: _defaultSettings(),
             nativeAssetSymbol: DEFAULT_SYMBOL,
             initialReserveImbalance: _DEFAULT_INITIAL_RESERVE_IMBALANCE,
             burnedFeesReportingRewardPercentage: 0
@@ -366,25 +217,18 @@ contract NativeTokenRemoteTest is NativeTokenTransferrerTest, TokenRemoteTest {
 
         uint256 burnedTxFeeAmount = 1e15;
         vm.deal(app.BURNED_TX_FEES_ADDRESS(), burnedTxFeeAmount);
-        TeleporterMessageInput memory expectedMessageInput = _createSingleHopTeleporterMessageInput(
-            SendTokensInput({
-                destinationBlockchainID: app.getTokenHomeBlockchainID(),
-                destinationTokenTransferrerAddress: app.getTokenHomeAddress(),
-                recipient: app.HOME_CHAIN_BURN_ADDRESS(),
-                primaryFeeTokenAddress: address(app),
-                primaryFee: 0,
-                secondaryFee: 0,
-                requiredGasLimit: DEFAULT_REQUIRED_GAS_LIMIT,
-                multiHopFallback: address(0)
-            }),
-            burnedTxFeeAmount
-        );
-        _checkExpectedTeleporterCallsForSend(expectedMessageInput);
+        _checkExpectedBurnedTxFeesReport(0, burnedTxFeeAmount);
         app.reportBurnedTxFees(DEFAULT_REQUIRED_GAS_LIMIT);
     }
 
     function testFallback() public {
         (bool success,) = address(app).call{value: 1}("1234567812345678");
+        assertTrue(success);
+        assertEq(app.balanceOf(address(this)), 1);
+    }
+
+    function testReceive() public {
+        (bool success,) = address(app).call{value: 1}("");
         assertTrue(success);
         assertEq(app.balanceOf(address(this)), 1);
     }
@@ -405,19 +249,26 @@ contract NativeTokenRemoteTest is NativeTokenTransferrerTest, TokenRemoteTest {
         NativeTokenRemoteUpgradeable instance =
             new NativeTokenRemoteUpgradeable(ICMInitializable.Allowed);
         instance.initialize({
-            settings: TokenRemoteSettings({
-                teleporterRegistryAddress: MOCK_TELEPORTER_REGISTRY_ADDRESS,
-                teleporterManager: address(this),
-                minTeleporterVersion: 1,
-                tokenHomeBlockchainID: DEFAULT_TOKEN_HOME_BLOCKCHAIN_ID,
-                tokenHomeAddress: DEFAULT_TOKEN_HOME_ADDRESS,
-                tokenHomeDecimals: tokenHomeDecimals
-            }),
+            settings: _defaultSettings(),
             nativeAssetSymbol: DEFAULT_SYMBOL,
             initialReserveImbalance: _DEFAULT_INITIAL_RESERVE_IMBALANCE,
             burnedFeesReportingRewardPercentage: _DEFAULT_BURN_FEE_REWARDS_PERCENTAGE
         });
         return instance;
+    }
+
+    function _invalidInitialization(
+        TokenRemoteSettings memory settings,
+        bytes memory expectedErrorMessage
+    ) internal override {
+        app = new NativeTokenRemoteUpgradeable(ICMInitializable.Allowed);
+        vm.expectRevert(expectedErrorMessage);
+        app.initialize({
+            settings: settings,
+            nativeAssetSymbol: DEFAULT_SYMBOL,
+            initialReserveImbalance: _DEFAULT_INITIAL_RESERVE_IMBALANCE,
+            burnedFeesReportingRewardPercentage: _DEFAULT_BURN_FEE_REWARDS_PERCENTAGE
+        });
     }
 
     function _checkExpectedWithdrawal(
@@ -426,16 +277,7 @@ contract NativeTokenRemoteTest is NativeTokenTransferrerTest, TokenRemoteTest {
     ) internal override {
         vm.expectEmit(true, true, true, true, address(tokenRemote));
         emit TokensWithdrawn(recipient, amount);
-        vm.mockCall(
-            NATIVE_MINTER_PRECOMPILE_ADDRESS,
-            abi.encodeCall(INativeMinter.mintNativeCoin, (recipient, amount)),
-            new bytes(0)
-        );
-        vm.expectCall(
-            NATIVE_MINTER_PRECOMPILE_ADDRESS,
-            abi.encodeCall(INativeMinter.mintNativeCoin, (recipient, amount))
-        );
-        vm.deal(recipient, amount);
+        _setUpMockMint(recipient, amount);
     }
 
     function _setUpMockMint(
@@ -461,53 +303,30 @@ contract NativeTokenRemoteTest is NativeTokenTransferrerTest, TokenRemoteTest {
         uint256 amount,
         bytes memory payload,
         uint256 gasLimit,
-        bool targetHasCode,
         bool expectSuccess
-    ) internal override {
-        vm.mockCall(
-            NATIVE_MINTER_PRECOMPILE_ADDRESS,
-            abi.encodeCall(INativeMinter.mintNativeCoin, (address(app), amount)),
-            new bytes(0)
-        );
-        vm.expectCall(
-            NATIVE_MINTER_PRECOMPILE_ADDRESS,
-            abi.encodeCall(INativeMinter.mintNativeCoin, (address(app), amount))
-        );
+    ) internal override (NativeTokenTransferrerTest, TokenTransferrerTest) {
+        // The transferred amount is first minted to the contract itself.
+        _setUpMockMint(address(app), amount);
 
-        // Mock the native minter precompile crediting native balance to the contract.
-        vm.deal(address(app), amount);
+        NativeTokenTransferrerTest._setUpExpectedSendAndCall({
+            sourceBlockchainID: sourceBlockchainID,
+            originInfo: originInfo,
+            recipient: recipient,
+            amount: amount,
+            payload: payload,
+            gasLimit: gasLimit,
+            expectSuccess: expectSuccess
+        });
+    }
 
-        if (targetHasCode) {
-            // Non-zero code length
-            vm.etch(recipient, new bytes(1));
+    function _setUpExpectedSendAndCallNoCode(
+        address recipient,
+        uint256 amount
+    ) internal override (NativeTokenTransferrerTest, TokenTransferrerTest) {
+        // The transferred amount is first minted to the contract itself.
+        _setUpMockMint(address(app), amount);
 
-            bytes memory expectedCalldata = abi.encodeCall(
-                INativeSendAndCallReceiver.receiveTokens,
-                (
-                    sourceBlockchainID,
-                    originInfo.tokenTransferrerAddress,
-                    originInfo.senderAddress,
-                    payload
-                )
-            );
-            if (expectSuccess) {
-                vm.mockCall(recipient, amount, expectedCalldata, new bytes(0));
-            } else {
-                vm.mockCallRevert(recipient, amount, expectedCalldata, new bytes(0));
-            }
-            vm.expectCall(recipient, amount, uint64(gasLimit), expectedCalldata);
-        } else {
-            // No code at target
-            vm.etch(recipient, new bytes(0));
-        }
-
-        if (targetHasCode && expectSuccess) {
-            vm.expectEmit(true, true, true, true, address(app));
-            emit CallSucceeded(DEFAULT_RECIPIENT_CONTRACT_ADDRESS, amount);
-        } else {
-            vm.expectEmit(true, true, true, true, address(app));
-            emit CallFailed(DEFAULT_RECIPIENT_CONTRACT_ADDRESS, amount);
-        }
+        NativeTokenTransferrerTest._setUpExpectedSendAndCallNoCode(recipient, amount);
     }
 
     function _setUpExpectedDeposit(
@@ -550,20 +369,26 @@ contract NativeTokenRemoteTest is NativeTokenTransferrerTest, TokenRemoteTest {
         assertTrue(app.getIsCollateralized());
     }
 
-    function _invalidInitialization(
-        TokenRemoteSettings memory settings,
-        string memory nativeAssetSymbol,
-        uint256 initialReserveImbalance,
-        uint256 burnedFeesReportingRewardPercentage,
-        bytes memory expectedErrorMessage
+    // Sets up the expected message to the token home that reports the burned transaction fees,
+    // less the reward paid to the caller as the fee of that message.
+    function _checkExpectedBurnedTxFeesReport(
+        uint256 reward,
+        uint256 reportedAmount
     ) private {
-        app = new NativeTokenRemoteUpgradeable(ICMInitializable.Allowed);
-        vm.expectRevert(expectedErrorMessage);
-        app.initialize(
-            settings,
-            nativeAssetSymbol,
-            initialReserveImbalance,
-            burnedFeesReportingRewardPercentage
+        _checkExpectedTeleporterCallsForSend(
+            _createSingleHopTeleporterMessageInput(
+                SendTokensInput({
+                    destinationBlockchainID: app.getTokenHomeBlockchainID(),
+                    destinationTokenTransferrerAddress: app.getTokenHomeAddress(),
+                    recipient: app.HOME_CHAIN_BURN_ADDRESS(),
+                    primaryFeeTokenAddress: address(app),
+                    primaryFee: reward,
+                    secondaryFee: 0,
+                    requiredGasLimit: DEFAULT_REQUIRED_GAS_LIMIT,
+                    multiHopFallback: address(0)
+                }),
+                reportedAmount
+            )
         );
     }
 }

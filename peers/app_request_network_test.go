@@ -4,12 +4,15 @@
 package peers
 
 import (
+	"errors"
+	"maps"
 	"sync"
 	"testing"
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/network/peer"
 	snowVdrs "github.com/ava-labs/avalanchego/snow/validators"
+	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls"
 	"github.com/ava-labs/avalanchego/utils/crypto/bls/signer/localsigner"
 	"github.com/ava-labs/avalanchego/utils/linked"
@@ -233,6 +236,50 @@ func TestTrackSubnets(t *testing.T) {
 	require.False(t, it.Next())
 }
 
+// The Primary Network is always tracked (see getAllSubnets), so tracking it explicitly takes no
+// slot. Its validators are fetched only while none are loaded, as after a failed refresh at startup.
+func TestTrackSubnetPrimaryNetwork(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockValidatorClient := validator_mocks.NewMockCanonicalValidatorState(ctrl)
+	manager := snowVdrs.NewManager()
+
+	arNetwork := AppRequestNetwork{
+		logger: logging.NoLog{},
+		validatorManager: &ValidatorManager{
+			validatorClient:  mockValidatorClient,
+			metrics:          metrics,
+			logger:           logging.NoLog{},
+			manager:          manager,
+			validatorSetLock: new(sync.Mutex),
+		},
+		lruSubnets:         linked.NewHashmapWithSize[ids.ID, interface{}](maxNumSubnets),
+		trackedSubnetsLock: new(sync.RWMutex),
+	}
+
+	// The first fetch fails and the second succeeds. The mock allows no third fetch.
+	vdr := makeValidator(t, 1, 1)
+	gomock.InOrder(
+		mockValidatorClient.EXPECT().GetProposedValidators(
+			gomock.Any(), constants.PrimaryNetworkID,
+		).Return(snowVdrs.WarpSet{}, errors.New("P-Chain API unavailable")),
+		mockValidatorClient.EXPECT().GetProposedValidators(
+			gomock.Any(), constants.PrimaryNetworkID,
+		).Return(snowVdrs.WarpSet{Validators: []*snowVdrs.Warp{&vdr}, TotalWeight: vdr.Weight}, nil),
+	)
+
+	arNetwork.TrackSubnet(t.Context(), constants.PrimaryNetworkID)
+	require.Empty(t, manager.GetValidatorIDs(constants.PrimaryNetworkID))
+
+	arNetwork.TrackSubnet(t.Context(), constants.PrimaryNetworkID)
+	require.Equal(t, vdr.NodeIDs, manager.GetValidatorIDs(constants.PrimaryNetworkID))
+
+	// The validators are loaded now, so this call fetches nothing.
+	arNetwork.TrackSubnet(t.Context(), constants.PrimaryNetworkID)
+
+	require.Zero(t, arNetwork.lruSubnets.Len())
+	require.Equal(t, []ids.ID{constants.PrimaryNetworkID}, arNetwork.getAllSubnets())
+}
+
 func makeValidator(t *testing.T, weight uint64, numNodeIDs int) snowVdrs.Warp {
 	localSigner, err := localsigner.New()
 	require.NoError(t, err)
@@ -248,4 +295,20 @@ func makeValidator(t *testing.T, weight uint64, numNodeIDs int) snowVdrs.Warp {
 		Weight:         weight,
 		NodeIDs:        nodeIDs,
 	}
+}
+
+// NewNetwork has to leave the Primary Network out of the set it gives the avalanchego network,
+// but the set it is passed is the caller's own, and the caller may go on using it.
+func TestNewNetworkDoesNotModifyTrackedSubnets(t *testing.T) {
+	// One subnet over the limit makes NewNetwork return as soon as it has worked out the
+	// network's tracked subnets, before it uses any other argument.
+	trackedSubnets := set.Of(constants.PrimaryNetworkID)
+	for range maxNumSubnets + 1 {
+		trackedSubnets.Add(ids.GenerateTestID())
+	}
+	want := maps.Clone(trackedSubnets)
+
+	_, err := NewNetwork(t.Context(), logging.NoLog{}, nil, nil, nil, trackedSubnets, nil, nil, 0)
+	require.ErrorIs(t, err, errTrackingTooManySubnets)
+	require.True(t, want.Equals(trackedSubnets), "NewNetwork changed the caller's tracked subnets")
 }
