@@ -6,9 +6,8 @@
 pragma solidity 0.8.30;
 
 import {TokenTransferrerTest} from "./TokenTransferrerTests.t.sol";
-import {TokenHome, IWarpMessenger} from "../TokenHome/TokenHome.sol";
+import {TokenHome} from "../TokenHome/TokenHome.sol";
 import {RemoteTokenTransferrerSettings} from "../TokenHome/interfaces/ITokenHome.sol";
-import {TeleporterRegistry} from "@teleporter/registry/TeleporterRegistry.sol";
 import {
     SendTokensInput,
     SendAndCallInput,
@@ -17,12 +16,8 @@ import {
     MultiHopSendMessage,
     RegisterRemoteMessage
 } from "../interfaces/ITokenTransferrer.sol";
-import {
-    ITeleporterMessenger,
-    TeleporterMessageInput,
-    TeleporterFeeInfo
-} from "@teleporter/ITeleporterMessenger.sol";
 import {Math} from "@openzeppelin/contracts@5.1.0/utils/math/Math.sol";
+import {Ownable} from "@openzeppelin/contracts@5.1.0/access/Ownable.sol";
 import {IERC20} from "@openzeppelin/contracts@5.1.0/token/ERC20/IERC20.sol";
 
 abstract contract TokenHomeTest is TokenTransferrerTest {
@@ -41,28 +36,33 @@ abstract contract TokenHomeTest is TokenTransferrerTest {
         uint256 remaining
     );
 
-    function setUp() public virtual {
-        vm.mockCall(
-            MOCK_TELEPORTER_MESSENGER_ADDRESS,
-            abi.encodeWithSelector(ITeleporterMessenger.sendCrossChainMessage.selector),
-            abi.encode(_MOCK_MESSAGE_ID)
+    /**
+     * Initialization unit tests
+     */
+    function testZeroTeleporterRegistryAddress() public {
+        _invalidInitialization(
+            address(0),
+            address(this),
+            address(transferredToken),
+            "TeleporterRegistryApp: zero Teleporter registry address"
         );
-        vm.mockCall(
-            WARP_PRECOMPILE_ADDRESS,
-            abi.encodeWithSelector(IWarpMessenger.getBlockchainID.selector),
-            abi.encode(DEFAULT_TOKEN_HOME_BLOCKCHAIN_ID)
-        );
-        vm.expectCall(
-            WARP_PRECOMPILE_ADDRESS, abi.encodeWithSelector(IWarpMessenger.getBlockchainID.selector)
-        );
+    }
 
-        _initMockTeleporterRegistry();
-
-        vm.expectCall(
+    function testZeroTeleporterManagerAddress() public {
+        _invalidInitialization(
             MOCK_TELEPORTER_REGISTRY_ADDRESS,
-            abi.encodeWithSelector(
-                TeleporterRegistry(MOCK_TELEPORTER_REGISTRY_ADDRESS).latestVersion.selector
-            )
+            address(0),
+            address(transferredToken),
+            abi.encodeWithSelector(Ownable.OwnableInvalidOwner.selector, address(0))
+        );
+    }
+
+    function testZeroFeeTokenAddress() public {
+        _invalidInitialization(
+            MOCK_TELEPORTER_REGISTRY_ADDRESS,
+            address(this),
+            address(0),
+            _formatErrorMessage("zero token address")
         );
     }
 
@@ -278,7 +278,6 @@ abstract contract TokenHomeTest is TokenTransferrerTest {
             amount: amount,
             payload: payload,
             gasLimit: DEFAULT_RECIPIENT_GAS_LIMIT,
-            targetHasCode: true,
             expectSuccess: true
         });
 
@@ -315,7 +314,6 @@ abstract contract TokenHomeTest is TokenTransferrerTest {
             amount: amount,
             payload: payload,
             gasLimit: DEFAULT_RECIPIENT_GAS_LIMIT,
-            targetHasCode: true,
             expectSuccess: false
         });
 
@@ -332,6 +330,60 @@ abstract contract TokenHomeTest is TokenTransferrerTest {
         vm.prank(MOCK_TELEPORTER_MESSENGER_ADDRESS);
         tokenHome.receiveTeleporterMessage(
             DEFAULT_TOKEN_REMOTE_BLOCKCHAIN_ID, originInfo.tokenTransferrerAddress, message
+        );
+    }
+
+    function testReceiveSendAndCallFailureNoCode() public {
+        // First send to remote instance to increase the token transfer balance
+        uint256 amount = 2;
+        _sendSingleHopSendSuccess(amount, 0);
+
+        bytes32 sourceBlockchainID = DEFAULT_TOKEN_REMOTE_BLOCKCHAIN_ID;
+        OriginSenderInfo memory originInfo;
+        originInfo.tokenTransferrerAddress = DEFAULT_TOKEN_REMOTE_ADDRESS;
+        originInfo.senderAddress = address(this);
+        bytes memory payload = hex"DEADBEEF";
+        _setUpExpectedSendAndCallNoCode(DEFAULT_RECIPIENT_CONTRACT_ADDRESS, amount);
+
+        bytes memory message = _encodeSingleHopCallMessage({
+            sourceBlockchainID: sourceBlockchainID,
+            originInfo: originInfo,
+            amount: amount,
+            recipientContract: DEFAULT_RECIPIENT_CONTRACT_ADDRESS,
+            recipientPayload: payload,
+            recipientGasLimit: DEFAULT_RECIPIENT_GAS_LIMIT,
+            fallbackRecipient: DEFAULT_FALLBACK_RECIPIENT_ADDRESS
+        });
+
+        vm.prank(MOCK_TELEPORTER_MESSENGER_ADDRESS);
+        tokenHome.receiveTeleporterMessage(
+            DEFAULT_TOKEN_REMOTE_BLOCKCHAIN_ID, originInfo.tokenTransferrerAddress, message
+        );
+    }
+
+    function testReceiveSendAndCallFailureInsufficientGas() public {
+        // First send to remote instance to increase the token transfer balance
+        uint256 amount = 200;
+        _sendSingleHopSendSuccess(amount, 0);
+
+        uint256 gasLimit = 5_000_000;
+        OriginSenderInfo memory originInfo;
+        originInfo.tokenTransferrerAddress = DEFAULT_TOKEN_REMOTE_ADDRESS;
+        originInfo.senderAddress = address(this);
+        bytes memory message = _encodeSingleHopCallMessage({
+            sourceBlockchainID: DEFAULT_TOKEN_REMOTE_BLOCKCHAIN_ID,
+            originInfo: originInfo,
+            amount: amount,
+            recipientContract: DEFAULT_RECIPIENT_CONTRACT_ADDRESS,
+            recipientPayload: hex"DEADBEEF",
+            recipientGasLimit: gasLimit,
+            fallbackRecipient: DEFAULT_FALLBACK_RECIPIENT_ADDRESS
+        });
+
+        vm.expectRevert("CallUtils: insufficient gas");
+        vm.prank(MOCK_TELEPORTER_MESSENGER_ADDRESS);
+        tokenHome.receiveTeleporterMessage{gas: gasLimit - 1}(
+            DEFAULT_TOKEN_REMOTE_BLOCKCHAIN_ID, DEFAULT_TOKEN_REMOTE_ADDRESS, message
         );
     }
 
@@ -401,21 +453,7 @@ abstract contract TokenHomeTest is TokenTransferrerTest {
 
         // The multi-hop will not be routed to the OTHER_BLOCKCHAIN_ID remote since it
         // is not registered. Instead, the tokens are sent to the multi-hop fallback.
-        _checkExpectedWithdrawal(DEFAULT_MULTIHOP_FALLBACK_ADDRESS, amount);
-        vm.prank(MOCK_TELEPORTER_MESSENGER_ADDRESS);
-        tokenHome.receiveTeleporterMessage(
-            DEFAULT_TOKEN_REMOTE_BLOCKCHAIN_ID,
-            DEFAULT_TOKEN_REMOTE_ADDRESS,
-            _encodeMultiHopSendMessage({
-                amount: amount,
-                destinationBlockchainID: OTHER_BLOCKCHAIN_ID,
-                destinationTokenTransferrerAddress: DEFAULT_TOKEN_REMOTE_ADDRESS,
-                recipient: DEFAULT_RECIPIENT_ADDRESS,
-                secondaryFee: 0,
-                secondaryGasLimit: 500_000,
-                multiHopFallback: DEFAULT_MULTIHOP_FALLBACK_ADDRESS
-            })
-        );
+        _receiveUnroutableMultiHopSend(amount);
     }
 
     function testMultiHopDestinationNotCollateralized() public {
@@ -427,21 +465,7 @@ abstract contract TokenHomeTest is TokenTransferrerTest {
 
         // The multi-hop will not be routed to the OTHER_BLOCKCHAIN_ID remote since it is not yet
         // fully collateralized. Instead, the tokens are sent to the multi-hop fallback.
-        _checkExpectedWithdrawal(DEFAULT_MULTIHOP_FALLBACK_ADDRESS, amount);
-        vm.prank(MOCK_TELEPORTER_MESSENGER_ADDRESS);
-        tokenHome.receiveTeleporterMessage(
-            DEFAULT_TOKEN_REMOTE_BLOCKCHAIN_ID,
-            DEFAULT_TOKEN_REMOTE_ADDRESS,
-            _encodeMultiHopSendMessage({
-                amount: amount,
-                destinationBlockchainID: OTHER_BLOCKCHAIN_ID,
-                destinationTokenTransferrerAddress: DEFAULT_TOKEN_REMOTE_ADDRESS,
-                recipient: DEFAULT_RECIPIENT_ADDRESS,
-                secondaryFee: 0,
-                secondaryGasLimit: 500_000,
-                multiHopFallback: DEFAULT_MULTIHOP_FALLBACK_ADDRESS
-            })
-        );
+        _receiveUnroutableMultiHopSend(amount);
     }
 
     function testMultiHopDestinationAmountScaledToZero() public {
@@ -453,21 +477,7 @@ abstract contract TokenHomeTest is TokenTransferrerTest {
 
         // The multi-hop will not be routed to the OTHER_BLOCKCHAIN_ID remote since the token
         // amount would be scaled to zero. Instead, the tokens are sent to the multi-hop fallback.
-        _checkExpectedWithdrawal(DEFAULT_MULTIHOP_FALLBACK_ADDRESS, amount);
-        vm.prank(MOCK_TELEPORTER_MESSENGER_ADDRESS);
-        tokenHome.receiveTeleporterMessage(
-            DEFAULT_TOKEN_REMOTE_BLOCKCHAIN_ID,
-            DEFAULT_TOKEN_REMOTE_ADDRESS,
-            _encodeMultiHopSendMessage({
-                amount: amount,
-                destinationBlockchainID: OTHER_BLOCKCHAIN_ID,
-                destinationTokenTransferrerAddress: DEFAULT_TOKEN_REMOTE_ADDRESS,
-                recipient: DEFAULT_RECIPIENT_ADDRESS,
-                secondaryFee: 0,
-                secondaryGasLimit: 500_000,
-                multiHopFallback: DEFAULT_MULTIHOP_FALLBACK_ADDRESS
-            })
-        );
+        _receiveUnroutableMultiHopSend(amount);
     }
 
     function testMultiHopSendSuccess() public {
@@ -562,26 +572,7 @@ abstract contract TokenHomeTest is TokenTransferrerTest {
 
         // The multi-hop will not be routed to the OTHER_BLOCKCHAIN_ID remote since it is not registered.
         // Instead, the tokens are sent to the multi-hop fallback.
-        _checkExpectedWithdrawal(DEFAULT_MULTIHOP_FALLBACK_ADDRESS, amount);
-        vm.prank(MOCK_TELEPORTER_MESSENGER_ADDRESS);
-        address originSenderAddress = address(this);
-        tokenHome.receiveTeleporterMessage(
-            DEFAULT_TOKEN_REMOTE_BLOCKCHAIN_ID,
-            DEFAULT_TOKEN_REMOTE_ADDRESS,
-            _encodeMultiHopCallMessage({
-                originSenderAddress: originSenderAddress,
-                amount: amount,
-                destinationBlockchainID: OTHER_BLOCKCHAIN_ID,
-                destinationTokenTransferrerAddress: DEFAULT_TOKEN_REMOTE_ADDRESS,
-                recipientContract: DEFAULT_RECIPIENT_CONTRACT_ADDRESS,
-                recipientPayload: new bytes(16),
-                recipientGasLimit: DEFAULT_RECIPIENT_GAS_LIMIT,
-                fallbackRecipient: DEFAULT_FALLBACK_RECIPIENT_ADDRESS,
-                multiHopFallback: DEFAULT_MULTIHOP_FALLBACK_ADDRESS,
-                secondaryRequiredGasLimit: 500_000,
-                secondaryFee: 0
-            })
-        );
+        _receiveUnroutableMultiHopCall(amount);
     }
 
     function testMultiHopCallDestinationNotCollateralized() public {
@@ -593,26 +584,7 @@ abstract contract TokenHomeTest is TokenTransferrerTest {
 
         // The multi-hop will not be routed to the OTHER_BLOCKCHAIN_ID remote since it is not yet
         // fully collateralized. Instead, the tokens are sent to the multi-hop fallback.
-        _checkExpectedWithdrawal(DEFAULT_MULTIHOP_FALLBACK_ADDRESS, amount);
-        vm.prank(MOCK_TELEPORTER_MESSENGER_ADDRESS);
-        address originSenderAddress = address(this);
-        tokenHome.receiveTeleporterMessage(
-            DEFAULT_TOKEN_REMOTE_BLOCKCHAIN_ID,
-            DEFAULT_TOKEN_REMOTE_ADDRESS,
-            _encodeMultiHopCallMessage({
-                originSenderAddress: originSenderAddress,
-                amount: amount,
-                destinationBlockchainID: OTHER_BLOCKCHAIN_ID,
-                destinationTokenTransferrerAddress: DEFAULT_TOKEN_REMOTE_ADDRESS,
-                recipientContract: DEFAULT_RECIPIENT_CONTRACT_ADDRESS,
-                recipientPayload: new bytes(16),
-                recipientGasLimit: DEFAULT_RECIPIENT_GAS_LIMIT,
-                fallbackRecipient: DEFAULT_FALLBACK_RECIPIENT_ADDRESS,
-                multiHopFallback: DEFAULT_MULTIHOP_FALLBACK_ADDRESS,
-                secondaryRequiredGasLimit: 500_000,
-                secondaryFee: 0
-            })
-        );
+        _receiveUnroutableMultiHopCall(amount);
     }
 
     function testMultiHopCallAmountScaledToZero() public {
@@ -624,26 +596,7 @@ abstract contract TokenHomeTest is TokenTransferrerTest {
 
         // The multi-hop will not be routed to the OTHER_BLOCKCHAIN_ID remote since the token
         // amount would be scaled to zero. Instead, the tokens are sent to the multi-hop fallback.
-        _checkExpectedWithdrawal(DEFAULT_MULTIHOP_FALLBACK_ADDRESS, amount);
-        vm.prank(MOCK_TELEPORTER_MESSENGER_ADDRESS);
-        address originSenderAddress = address(this);
-        tokenHome.receiveTeleporterMessage(
-            DEFAULT_TOKEN_REMOTE_BLOCKCHAIN_ID,
-            DEFAULT_TOKEN_REMOTE_ADDRESS,
-            _encodeMultiHopCallMessage({
-                originSenderAddress: originSenderAddress,
-                amount: amount,
-                destinationBlockchainID: OTHER_BLOCKCHAIN_ID,
-                destinationTokenTransferrerAddress: DEFAULT_TOKEN_REMOTE_ADDRESS,
-                recipientContract: DEFAULT_RECIPIENT_CONTRACT_ADDRESS,
-                recipientPayload: new bytes(16),
-                recipientGasLimit: DEFAULT_RECIPIENT_GAS_LIMIT,
-                fallbackRecipient: DEFAULT_FALLBACK_RECIPIENT_ADDRESS,
-                multiHopFallback: DEFAULT_MULTIHOP_FALLBACK_ADDRESS,
-                secondaryRequiredGasLimit: 500_000,
-                secondaryFee: 0
-            })
-        );
+        _receiveUnroutableMultiHopCall(amount);
     }
 
     function testMultiHopCallSuccess() public {
@@ -745,19 +698,12 @@ abstract contract TokenHomeTest is TokenTransferrerTest {
     }
 
     function testSendScaledDownAmount() public {
-        uint256 amount = 100;
-        uint256 feeAmount = 1;
+        // The raw amount sent over the wire should be divided by 1e2.
+        uint256 tokenMultiplier = 1e2;
+        uint256 amount = 42 * tokenMultiplier;
 
         SendTokensInput memory input = _createDefaultSendTokensInput();
-        input.primaryFee = feeAmount;
-
-        uint256 tokenMultiplier = 1e2;
-
-        // For another destination, the raw amount sent over the wire should be divided by 1e2.
-        amount = 42 * tokenMultiplier;
-        feeAmount = 0;
         input.destinationBlockchainID = OTHER_BLOCKCHAIN_ID;
-        input.primaryFee = feeAmount;
         _setUpRegisteredRemote(
             input.destinationBlockchainID,
             input.destinationTokenTransferrerAddress,
@@ -766,19 +712,9 @@ abstract contract TokenHomeTest is TokenTransferrerTest {
             false
         );
         _setUpExpectedDeposit(amount, input.primaryFee);
-        TeleporterMessageInput memory expectedMessage = TeleporterMessageInput({
-            destinationBlockchainID: input.destinationBlockchainID,
-            destinationAddress: input.destinationTokenTransferrerAddress,
-            feeInfo: TeleporterFeeInfo({
-                feeTokenAddress: address(transferredToken), amount: input.primaryFee
-            }),
-            requiredGasLimit: input.requiredGasLimit,
-            allowedRelayerAddresses: new address[](0),
-            message: _encodeSingleHopSendMessage(
-                amount / tokenMultiplier, DEFAULT_RECIPIENT_ADDRESS
-            )
-        });
-        _checkExpectedTeleporterCallsForSend(expectedMessage);
+        _checkExpectedTeleporterCallsForSend(
+            _createSingleHopTeleporterMessageInput(input, amount / tokenMultiplier)
+        );
         vm.expectEmit(true, true, true, true, address(tokenTransferrer));
         emit TokensSent(_MOCK_MESSAGE_ID, address(this), input, amount / tokenMultiplier);
         _send(input, amount);
@@ -788,15 +724,12 @@ abstract contract TokenHomeTest is TokenTransferrerTest {
         assertEq(address(transferredToken), address(tokenHome.getTokenAddress()));
     }
 
-    function _setUpExpectedSendAndCall(
-        bytes32 sourceBlockchainID,
-        OriginSenderInfo memory originInfo,
-        address recipient,
-        uint256 amount,
-        bytes memory payload,
-        uint256 gasLimit,
-        bool targetHasCode,
-        bool expectSuccess
+    // Deploys a new token home instance and expects its initialization to revert.
+    function _invalidInitialization(
+        address teleporterRegistryAddress,
+        address teleporterManagerAddress,
+        address tokenAddress,
+        bytes memory expectedErrorMessage
     ) internal virtual;
 
     function _addCollateral(
@@ -898,5 +831,53 @@ abstract contract TokenHomeTest is TokenTransferrerTest {
         string memory message
     ) internal pure override returns (bytes memory) {
         return bytes(string.concat("TokenHome: ", message));
+    }
+
+    // Receives a multi-hop send to OTHER_BLOCKCHAIN_ID that cannot be routed there, and checks
+    // that the tokens are sent to the multi-hop fallback instead.
+    function _receiveUnroutableMultiHopSend(
+        uint256 amount
+    ) private {
+        _checkExpectedWithdrawal(DEFAULT_MULTIHOP_FALLBACK_ADDRESS, amount);
+        vm.prank(MOCK_TELEPORTER_MESSENGER_ADDRESS);
+        tokenHome.receiveTeleporterMessage(
+            DEFAULT_TOKEN_REMOTE_BLOCKCHAIN_ID,
+            DEFAULT_TOKEN_REMOTE_ADDRESS,
+            _encodeMultiHopSendMessage({
+                amount: amount,
+                destinationBlockchainID: OTHER_BLOCKCHAIN_ID,
+                destinationTokenTransferrerAddress: DEFAULT_TOKEN_REMOTE_ADDRESS,
+                recipient: DEFAULT_RECIPIENT_ADDRESS,
+                secondaryFee: 0,
+                secondaryGasLimit: 500_000,
+                multiHopFallback: DEFAULT_MULTIHOP_FALLBACK_ADDRESS
+            })
+        );
+    }
+
+    // Receives a multi-hop send and call to OTHER_BLOCKCHAIN_ID that cannot be routed there, and
+    // checks that the tokens are sent to the multi-hop fallback instead.
+    function _receiveUnroutableMultiHopCall(
+        uint256 amount
+    ) private {
+        _checkExpectedWithdrawal(DEFAULT_MULTIHOP_FALLBACK_ADDRESS, amount);
+        vm.prank(MOCK_TELEPORTER_MESSENGER_ADDRESS);
+        tokenHome.receiveTeleporterMessage(
+            DEFAULT_TOKEN_REMOTE_BLOCKCHAIN_ID,
+            DEFAULT_TOKEN_REMOTE_ADDRESS,
+            _encodeMultiHopCallMessage({
+                originSenderAddress: address(this),
+                amount: amount,
+                destinationBlockchainID: OTHER_BLOCKCHAIN_ID,
+                destinationTokenTransferrerAddress: DEFAULT_TOKEN_REMOTE_ADDRESS,
+                recipientContract: DEFAULT_RECIPIENT_CONTRACT_ADDRESS,
+                recipientPayload: new bytes(16),
+                recipientGasLimit: DEFAULT_RECIPIENT_GAS_LIMIT,
+                fallbackRecipient: DEFAULT_FALLBACK_RECIPIENT_ADDRESS,
+                multiHopFallback: DEFAULT_MULTIHOP_FALLBACK_ADDRESS,
+                secondaryRequiredGasLimit: 500_000,
+                secondaryFee: 0
+            })
+        );
     }
 }
