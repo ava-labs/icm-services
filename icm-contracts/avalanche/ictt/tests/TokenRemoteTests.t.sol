@@ -7,8 +7,8 @@ pragma solidity 0.8.30;
 
 import {TeleporterMessageInput, TeleporterFeeInfo} from "@teleporter/ITeleporterMessenger.sol";
 import {TokenTransferrerTest} from "./TokenTransferrerTests.t.sol";
-import {TokenRemote, IWarpMessenger} from "../TokenRemote/TokenRemote.sol";
-import {TeleporterRegistry} from "@teleporter/registry/TeleporterRegistry.sol";
+import {TokenRemote} from "../TokenRemote/TokenRemote.sol";
+import {TokenRemoteSettings} from "../TokenRemote/interfaces/ITokenRemote.sol";
 import {ITeleporterMessenger} from "@teleporter/ITeleporterMessenger.sol";
 import {TokenScalingUtils} from "@utilities/TokenScalingUtils.sol";
 import {
@@ -21,6 +21,7 @@ import {
 import {IERC20} from "@openzeppelin/contracts@5.1.0/token/ERC20/IERC20.sol";
 import {ExampleERC20} from "@mocks/ExampleERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts@5.1.0/token/ERC20/utils/SafeERC20.sol";
+import {Ownable} from "@openzeppelin/contracts@5.1.0/access/Ownable.sol";
 
 abstract contract TokenRemoteTest is TokenTransferrerTest {
     using SafeERC20 for IERC20;
@@ -28,25 +29,47 @@ abstract contract TokenRemoteTest is TokenTransferrerTest {
     TokenRemote public tokenRemote;
     uint8 public tokenDecimals = 18;
 
-    function setUp() public virtual {
-        vm.mockCall(
-            MOCK_TELEPORTER_MESSENGER_ADDRESS,
-            abi.encodeWithSelector(ITeleporterMessenger.sendCrossChainMessage.selector),
-            abi.encode(_MOCK_MESSAGE_ID)
-        );
-        vm.mockCall(
-            WARP_PRECOMPILE_ADDRESS,
-            abi.encodeCall(IWarpMessenger.getBlockchainID, ()),
-            abi.encode(DEFAULT_TOKEN_REMOTE_BLOCKCHAIN_ID)
-        );
-        vm.expectCall(WARP_PRECOMPILE_ADDRESS, abi.encodeCall(IWarpMessenger.getBlockchainID, ()));
+    /**
+     * Initialization unit tests
+     */
+    function testZeroTeleporterRegistryAddress() public {
+        TokenRemoteSettings memory settings = _defaultSettings();
+        settings.teleporterRegistryAddress = address(0);
+        _invalidInitialization(settings, "TeleporterRegistryApp: zero Teleporter registry address");
+    }
 
-        _initMockTeleporterRegistry();
-
-        vm.expectCall(
-            MOCK_TELEPORTER_REGISTRY_ADDRESS,
-            abi.encodeCall(TeleporterRegistry(MOCK_TELEPORTER_REGISTRY_ADDRESS).latestVersion, ())
+    function testZeroTeleporterManagerAddress() public {
+        TokenRemoteSettings memory settings = _defaultSettings();
+        settings.teleporterManager = address(0);
+        _invalidInitialization(
+            settings, abi.encodeWithSelector(Ownable.OwnableInvalidOwner.selector, address(0))
         );
+    }
+
+    function testZeroTokenHomeBlockchainID() public {
+        TokenRemoteSettings memory settings = _defaultSettings();
+        settings.tokenHomeBlockchainID = bytes32(0);
+        _invalidInitialization(settings, _formatErrorMessage("zero token home blockchain ID"));
+    }
+
+    function testDeployToSameBlockchain() public {
+        TokenRemoteSettings memory settings = _defaultSettings();
+        settings.tokenHomeBlockchainID = DEFAULT_TOKEN_REMOTE_BLOCKCHAIN_ID;
+        _invalidInitialization(
+            settings, _formatErrorMessage("cannot deploy to same blockchain as token home")
+        );
+    }
+
+    function testZeroTokenHomeAddress() public {
+        TokenRemoteSettings memory settings = _defaultSettings();
+        settings.tokenHomeAddress = address(0);
+        _invalidInitialization(settings, _formatErrorMessage("zero token home address"));
+    }
+
+    function testTokenHomeDecimalsTooHigh() public {
+        TokenRemoteSettings memory settings = _defaultSettings();
+        settings.tokenHomeDecimals = uint8(TokenScalingUtils.MAX_TOKEN_DECIMALS) + 1;
+        _invalidInitialization(settings, _formatErrorMessage("token home decimals too high"));
     }
 
     function testZeroDestinationBlockchain() public {
@@ -265,7 +288,6 @@ abstract contract TokenRemoteTest is TokenTransferrerTest {
             amount: amount,
             payload: payload,
             gasLimit: DEFAULT_RECIPIENT_GAS_LIMIT,
-            targetHasCode: true,
             expectSuccess: true
         });
 
@@ -303,7 +325,6 @@ abstract contract TokenRemoteTest is TokenTransferrerTest {
             amount: amount,
             payload: payload,
             gasLimit: DEFAULT_RECIPIENT_GAS_LIMIT,
-            targetHasCode: true,
             expectSuccess: false
         });
 
@@ -330,16 +351,7 @@ abstract contract TokenRemoteTest is TokenTransferrerTest {
         OriginSenderInfo memory originInfo;
         originInfo.tokenTransferrerAddress = address(tokenTransferrer);
         originInfo.senderAddress = address(this);
-        _setUpExpectedSendAndCall({
-            sourceBlockchainID: sourceBlockchainID,
-            originInfo: originInfo,
-            recipient: DEFAULT_RECIPIENT_CONTRACT_ADDRESS,
-            amount: amount,
-            payload: payload,
-            gasLimit: DEFAULT_RECIPIENT_GAS_LIMIT,
-            targetHasCode: false,
-            expectSuccess: false
-        });
+        _setUpExpectedSendAndCallNoCode(DEFAULT_RECIPIENT_CONTRACT_ADDRESS, amount);
 
         bytes memory message = _encodeSingleHopCallMessage({
             sourceBlockchainID: sourceBlockchainID,
@@ -528,17 +540,6 @@ abstract contract TokenRemoteTest is TokenTransferrerTest {
         uint256 amount
     ) internal virtual;
 
-    function _setUpExpectedSendAndCall(
-        bytes32 sourceBlockchainID,
-        OriginSenderInfo memory originInfo,
-        address recipient,
-        uint256 amount,
-        bytes memory payload,
-        uint256 gasLimit,
-        bool targetHasCode,
-        bool expectSuccess
-    ) internal virtual;
-
     // Remotes don't need to register supported remotes because they
     // only send messages to their configured token home.
     function _setUpRegisteredRemote(
@@ -550,6 +551,13 @@ abstract contract TokenRemoteTest is TokenTransferrerTest {
     }
 
     function _createNewRemoteInstance() internal virtual returns (TokenRemote);
+
+    // Deploys a new token remote instance and expects its initialization with the given
+    // settings to revert.
+    function _invalidInitialization(
+        TokenRemoteSettings memory settings,
+        bytes memory expectedErrorMessage
+    ) internal virtual;
 
     function _getTotalSupply() internal view virtual returns (uint256);
 
@@ -605,6 +613,17 @@ abstract contract TokenRemoteTest is TokenTransferrerTest {
                 secondaryRequiredGasLimit: input.requiredGasLimit,
                 secondaryFee: input.secondaryFee
             })
+        });
+    }
+
+    function _defaultSettings() internal view returns (TokenRemoteSettings memory) {
+        return TokenRemoteSettings({
+            teleporterRegistryAddress: MOCK_TELEPORTER_REGISTRY_ADDRESS,
+            teleporterManager: address(this),
+            minTeleporterVersion: 1,
+            tokenHomeBlockchainID: DEFAULT_TOKEN_HOME_BLOCKCHAIN_ID,
+            tokenHomeAddress: DEFAULT_TOKEN_HOME_ADDRESS,
+            tokenHomeDecimals: tokenHomeDecimals
         });
     }
 
