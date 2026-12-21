@@ -48,7 +48,7 @@ var defaultLogLevel = logging.Info.String()
 // redactedValue replaces any configuration value that must not appear in logs.
 const redactedValue = "[REDACTED]"
 
-const usageText = `
+const UsageText = `
 Usage:
 icm-relayer --config-file path-to-config                Specifies the relayer config file and begin relaying messages.
 icm-relayer --version                                   Display icm-relayer version and exit.
@@ -83,10 +83,6 @@ type Config struct {
 	tlsCert                *tls.Certificate
 	blockchainIDToSubnetID map[ids.ID]ids.ID
 	trackedSubnets         set.Set[ids.ID]
-}
-
-func DisplayUsageText() {
-	fmt.Printf("%s\n", usageText)
 }
 
 func (c *Config) countSuppliedSubnets() int {
@@ -176,18 +172,6 @@ func (c *Config) Validate() error {
 		blockchainIDToSubnetID[s.blockchainID] = s.subnetID
 	}
 	c.blockchainIDToSubnetID = blockchainIDToSubnetID
-
-	// Track the subnet of every destination and source, except ZK-only sources: they are not
-	// Avalanche chains, so their configured subnet ID names no subnet whose validators can be
-	// tracked, and tracking it would fail network health. blockchainIDToSubnetID keeps them.
-	for _, d := range c.DestinationBlockchains {
-		c.trackedSubnets.Add(d.subnetID)
-	}
-	for _, s := range c.SourceBlockchains {
-		if !s.IsZKOnly() {
-			c.trackedSubnets.Add(s.subnetID)
-		}
-	}
 
 	if c.InitialConnectionTimeoutSeconds == 0 {
 		return errors.New("initial-connection-timeout-seconds must be greater than 0")

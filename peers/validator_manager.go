@@ -51,19 +51,9 @@ func NewValidatorManager(
 }
 
 func (v *ValidatorManager) StartCacheValidatorSets(ctx context.Context) {
-	// Fetch validators immediately when called, and refresh every ValidatorRefreshPeriod
-	ticker := time.NewTicker(ValidatorPreFetchPeriod)
-	v.cacheMostRecentValidatorSets(ctx)
-
-	for {
-		select {
-		case <-ticker.C:
-			v.cacheMostRecentValidatorSets(ctx)
-		case <-ctx.Done():
-			v.logger.Info("Stopping caching validator process...")
-			return
-		}
-	}
+	// Fetch validators immediately when called, and refresh every ValidatorPreFetchPeriod
+	sharedUtils.RunPeriodically(ctx, ValidatorPreFetchPeriod, v.cacheMostRecentValidatorSets)
+	v.logger.Info("Stopping caching validator process...")
 }
 
 func (v *ValidatorManager) GetLatestSyncedPChainHeight() uint64 {
@@ -147,6 +137,11 @@ func (v *ValidatorManager) UpdateTrackedValidatorSet(
 	}
 
 	return v.updatedTrackedValidators(subnetID, vdrs)
+}
+
+// hasTrackedValidators reports whether any validators of the subnet are loaded in the manager.
+func (v *ValidatorManager) hasTrackedValidators(subnetID ids.ID) bool {
+	return v.manager.NumValidators(subnetID) > 0
 }
 
 func (v *ValidatorManager) updatedTrackedValidators(
