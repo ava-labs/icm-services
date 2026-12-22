@@ -3,5 +3,6 @@ COPY signature-aggregator /usr/bin/signature-aggregator
 RUN apt update && apt --yes install ca-certificates
 EXPOSE 8080
 EXPOSE 8081
+USER 1001
 CMD ["start"]
 ENTRYPOINT [ "/usr/bin/signature-aggregator" ]
