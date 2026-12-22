@@ -130,6 +130,28 @@ jobs:
           path: ~/.teleporter-deps/avalanchego
           key: avalanchego-${{ runner.os }}-${{ runner.arch }}-${{ steps.avalanchego.outputs.version }}-go${{ steps.avalanchego.outputs.go-version }}
 
+      - name: Locate Go build cache
+        id: go-build-cache
+        run: echo "dir=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Go build outputs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-build-cache.outputs.dir }}
+          key: go-build-e2e-${{ runner.os }}-${{ runner.arch }}-go${{ steps.avalanchego.outputs.go-version }}-${{ hashFiles('go.sum') }}
+
+      # When a go build command exits it deletes cache entries that were not used for 5 days,
+      # at most once a day. A restored cache keeps the file times it was saved with, so once it
+      # is that old the first build of the job would delete everything it did not use itself,
+      # and the test binary would be compiled from scratch again. Recording a trim as just done
+      # makes the builds in this job leave the cache alone.
+      - name: Keep the restored Go build cache
+        env:
+          GO_BUILD_CACHE: ${{ steps.go-build-cache.outputs.dir }}
+        run: |
+          mkdir -p "$GO_BUILD_CACHE"
+          date +%s > "$GO_BUILD_CACHE/trim.txt"
+
       - name: Setup Foundry
         uses: ./.github/actions/setup-foundry
 
