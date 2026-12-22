@@ -6,18 +6,15 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
-	"os/signal"
-	"syscall"
-	"time"
 
-	"github.com/ava-labs/avalanchego/api/info"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/plugin/evm"
 	"github.com/ava-labs/avalanchego/message"
-	"github.com/ava-labs/avalanchego/network/peer"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/logging"
+	basecfg "github.com/ava-labs/icm-services/config"
 	metricsServer "github.com/ava-labs/icm-services/metrics"
 	"github.com/ava-labs/icm-services/peers"
 	"github.com/ava-labs/icm-services/peers/clients"
@@ -35,6 +32,8 @@ import (
 var version = "v0.0.0-dev"
 
 const (
+	serviceName = "signature-aggregator"
+
 	sigAggMetricsPrefix         = "signature-aggregator"
 	msgCreatorPrefix            = "msgcreator"
 	timeoutManagerMetricsPrefix = "timeoutmanager"
@@ -43,7 +42,18 @@ const (
 	// The Cache will store validator sets for the most recent N P-Chain heights.
 	validatorSetCacheSize = 750
 
-	apiReadHeaderTimeout = 10 * time.Second
+	// The write deadline starts once a request's headers have been read, so it has to cover reading
+	// the body and aggregating the signatures before any of the response is written. Aggregation is
+	// allowed twice its timeout, because some of its steps, such as retrying connections to
+	// validators, do not stop when the request's context expires. Past the deadline, a client that
+	// does not read its response no longer holds the connection.
+	apiWriteTimeout = utils.APIReadTimeout + 2*utils.DefaultCreateSignedMessageTimeout
+	// The most API connections held open at once. Further connections wait to be accepted until
+	// one closes. The API shares the process's file descriptors and memory with the connections to
+	// validators. Each open connection takes a descriptor and can carry a body of up to
+	// api.MaxRequestBodySize, which takes about twice its size to decode, so at this limit request
+	// bodies account for at most about 1 GiB.
+	apiMaxConnections = 128
 )
 
 func main() {
@@ -51,7 +61,7 @@ func main() {
 	evm.RegisterAllLibEVMExtras()
 
 	logger := logging.NewLogger(
-		"signature-aggregator",
+		serviceName,
 		logging.NewWrappedCore(
 			logging.Info,
 			os.Stdout,
@@ -76,21 +86,7 @@ func main() {
 
 	// Initialize the global app request network
 	logger.Info("Initializing app request network")
-	// The app request network generates P2P networking logs that are verbose at the info level.
-	// Unless the log level is debug or lower, set the network log level to error to avoid spamming the logs.
-	// We do not collect metrics for the network.
-	networkLogLevel := logging.Error
-	if logLevel <= logging.Debug {
-		networkLogLevel = logLevel
-	}
-	networkLogger := logging.NewLogger(
-		"p2p-network",
-		logging.NewWrappedCore(
-			networkLogLevel,
-			os.Stdout,
-			logging.JSON.ConsoleEncoder(),
-		),
-	)
+	networkLogger := peers.NewNetworkLogger(logLevel)
 
 	registries, err := metricsServer.StartMetricsServer(
 		logger,
@@ -118,15 +114,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	var manuallyTrackedPeers []info.Peer
-	for _, p := range cfg.ManuallyTrackedPeers {
-		manuallyTrackedPeers = append(manuallyTrackedPeers, info.Peer{
-			Info: peer.Info{
-				PublicIP: p.GetIP(),
-				ID:       p.GetID(),
-			},
-		})
-	}
+	manuallyTrackedPeers := peers.InfoPeers(cfg.ManuallyTrackedPeers)
 
 	// Create parent context with cancel function
 	parentCtx, cancel := context.WithCancel(context.Background())
@@ -190,46 +178,21 @@ func main() {
 		signatureAggregator,
 	)
 
-	healthCheckSubnets := cfg.GetTrackedSubnets().List()
-	healthCheckSubnets = append(healthCheckSubnets, constants.PrimaryNetworkID)
-	networkHealthcheckFunc := network.GetNetworkHealthFunc(healthCheckSubnets)
+	// A set, because the tracked subnets may already contain the Primary Network.
+	healthCheckSubnets := maps.Clone(cfg.GetTrackedSubnets())
+	healthCheckSubnets.Add(constants.PrimaryNetworkID)
+	networkHealthcheckFunc := network.GetNetworkHealthFunc(healthCheckSubnets.List())
 	healthcheck.HandleHealthCheckRequest(apiMux, networkHealthcheckFunc)
 
 	errGroup.Go(func() error {
-		httpServer := &http.Server{
-			Addr:              fmt.Sprintf(":%d", cfg.APIPort),
-			Handler:           apiMux,
-			ReadHeaderTimeout: apiReadHeaderTimeout,
-		}
-		// Handle graceful shutdown
-		go func() {
-			<-ctx.Done()
-			if err := httpServer.Shutdown(context.Background()); err != nil {
-				logger.Error("Failed to shutdown server", zap.Error(err))
-			}
-		}()
-
-		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			return fmt.Errorf("Failed to start server: %w", err)
-		}
-
-		return nil
+		return utils.ServeAPI(ctx, logger, cfg.APIPort, apiMux, utils.APILimits{
+			MaxConnections: apiMaxConnections,
+			WriteTimeout:   apiWriteTimeout,
+		})
 	})
 
-	// Handle os signal
-	go func() {
-		sigChan := make(chan os.Signal, 1)
-		signal.Notify(sigChan, os.Interrupt, syscall.SIGINT, syscall.SIGTERM)
-
-		select {
-		case sig := <-sigChan:
-			logger.Info("Received os signal", zap.Stringer("signal", sig))
-			// Cancel the parent context
-			// This will cascade to errgroup context
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
+	// Handle os signal by cancelling the parent context, which cascades to the errgroup context
+	utils.CancelOnSignal(ctx, logger, cancel)
 
 	logger.Info("Initialization complete")
 
@@ -242,35 +205,10 @@ func main() {
 }
 
 // buildConfig parses the flags and builds the config
-// Errors here should call log.Fatalf to exit the program
-// since these errors are prior to building the logger struct
 func buildConfig() (*config.Config, error) {
-	fs := config.BuildFlagSet()
-	if err := fs.Parse(os.Args[1:]); err != nil {
-		config.DisplayUsageText()
-		return nil, fmt.Errorf("Failed to parse flags: %w", err)
-	}
-
-	displayVersion, err := fs.GetBool(config.VersionKey)
+	v, err := basecfg.BuildViperFromArgs(serviceName, version, config.UsageText, os.Args[1:])
 	if err != nil {
-		return nil, fmt.Errorf("error reading flag: %s: %w", config.VersionKey, err)
-	}
-	if displayVersion {
-		fmt.Printf("%s\n", version)
-		os.Exit(0)
-	}
-
-	help, err := fs.GetBool(config.HelpKey)
-	if err != nil {
-		return nil, fmt.Errorf("error reading flag: %s: %w", config.HelpKey, err)
-	}
-	if help {
-		config.DisplayUsageText()
-		os.Exit(0)
-	}
-	v, err := config.BuildViper(fs)
-	if err != nil {
-		return nil, fmt.Errorf("couldn't configure flags: %w", err)
+		return nil, err
 	}
 
 	cfg, err := config.NewConfig(v)

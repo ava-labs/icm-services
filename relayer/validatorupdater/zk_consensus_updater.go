@@ -124,26 +124,7 @@ func (u *ConsensusUpdater) Start(ctx context.Context) error {
 		zap.Duration("pollInterval", u.pollInterval),
 	)
 
-	if err := u.checkAndUpdate(ctx); err != nil {
-		u.logger.Error("Initial update failed", zap.Error(err))
-	}
-
-	ticker := time.NewTicker(u.pollInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			u.logger.Info("ConsensusUpdater stopping")
-			// Being asked to stop is a clean exit, not a failure: returning ctx.Err() would make
-			// the relayer's errgroup treat every graceful shutdown as an error.
-			return nil
-		case <-ticker.C:
-			if err := u.checkAndUpdate(ctx); err != nil {
-				u.logger.Error("Update check failed", zap.Error(err))
-			}
-		}
-	}
+	return runPollLoop(ctx, u.logger, u.pollInterval, u.checkAndUpdate)
 }
 
 func (u *ConsensusUpdater) checkAndUpdate(ctx context.Context) error {
@@ -340,23 +321,5 @@ func (u *ConsensusUpdater) latestConfirmedSlot(ctx context.Context) (uint64, err
 // is at or below the configured threshold. A zero threshold disables the
 // check. A false result means "defer until the next poll".
 func (u *ConsensusUpdater) gasPriceWithinBounds(ctx context.Context) (bool, error) {
-	if u.maxGasPriceWei.Sign() == 0 {
-		return true, nil
-	}
-	suggested, err := u.ethClient.SuggestGasPrice(ctx)
-	if err != nil {
-		return false, fmt.Errorf("failed to get suggested gas price: %w", err)
-	}
-	if suggested.Cmp(u.maxGasPriceWei) > 0 {
-		u.logger.Info("Skipping validator set update: suggested gas price above threshold",
-			zap.String("suggestedGasPriceWei", suggested.String()),
-			zap.String("maxGasPriceWei", u.maxGasPriceWei.String()),
-		)
-		return false, nil
-	}
-	u.logger.Debug("Suggested gas price within threshold",
-		zap.String("suggestedGasPriceWei", suggested.String()),
-		zap.String("maxGasPriceWei", u.maxGasPriceWei.String()),
-	)
-	return true, nil
+	return gasPriceWithinBounds(ctx, u.logger, u.ethClient, u.maxGasPriceWei)
 }

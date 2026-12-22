@@ -156,8 +156,7 @@ func RemoveDelegatorInactiveValidator(ctx context.Context, network *localnetwork
 		validationID,
 	)
 	Expect(err).Should(BeNil())
-	utils.WaitForL1ToSeePChainHeight(ctx, pChainInfo, l1AInfo)
-	utils.AdvanceProposerVM(ctx, l1AInfo, fundedKey, 5)
+	utils.AdvanceL1ToPChainHeight(ctx, pChainInfo, l1AInfo, fundedKey)
 
 	//
 	// Delist the delegator

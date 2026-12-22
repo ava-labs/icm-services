@@ -10,11 +10,9 @@ import {NativeTokenTransferrerTest} from "./NativeTokenTransferrerTests.t.sol";
 import {NativeTokenHomeUpgradeable} from "../TokenHome/NativeTokenHomeUpgradeable.sol";
 import {NativeTokenHome} from "../TokenHome/NativeTokenHome.sol";
 import {IWrappedNativeToken} from "../interfaces/IWrappedNativeToken.sol";
-import {INativeSendAndCallReceiver} from "../interfaces/INativeSendAndCallReceiver.sol";
 import {WrappedNativeToken} from "../WrappedNativeToken.sol";
 import {IERC20} from "@openzeppelin/contracts@5.1.0/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts@5.1.0/token/ERC20/utils/SafeERC20.sol";
-import {Ownable} from "@openzeppelin/contracts@5.1.0/access/Ownable.sol";
 import {ICMInitializable} from "@utilities/ICMInitializable.sol";
 import {Initializable} from "@openzeppelin/contracts@5.1.0/proxy/utils/Initializable.sol";
 
@@ -29,7 +27,7 @@ contract NativeTokenHomeTest is NativeTokenTransferrerTest, TokenHomeTest {
     }
 
     function setUp() public override {
-        TokenHomeTest.setUp();
+        super.setUp();
 
         wavax = new WrappedNativeToken("AVAX");
         app = new NativeTokenHomeUpgradeable(ICMInitializable.Allowed);
@@ -58,30 +56,15 @@ contract NativeTokenHomeTest is NativeTokenTransferrerTest, TokenHomeTest {
         app.initialize(MOCK_TELEPORTER_REGISTRY_ADDRESS, address(this), 1, address(wavax));
     }
 
-    function testZeroTeleporterRegistryAddress() public {
-        _invalidInitialization(
-            address(0),
-            address(this),
-            address(wavax),
-            "TeleporterRegistryApp: zero Teleporter registry address"
-        );
-    }
-
-    function testZeroTeleporterManagerAddress() public {
-        _invalidInitialization(
-            MOCK_TELEPORTER_REGISTRY_ADDRESS,
-            address(0),
-            address(wavax),
-            abi.encodeWithSelector(Ownable.OwnableInvalidOwner.selector, address(0))
-        );
-    }
-
-    function testZeroFeeTokenAddress() public {
-        _invalidInitialization(
-            MOCK_TELEPORTER_REGISTRY_ADDRESS,
-            address(this),
-            address(0),
-            _formatErrorMessage("zero token address")
+    function testReceiveNativeTokensFromInvalidSender() public {
+        // Only the wrapped native token contract can send native tokens to the token home.
+        (bool success, bytes memory returnData) = address(app).call{value: 1}("");
+        assertFalse(success);
+        assertEq(
+            returnData,
+            abi.encodeWithSignature(
+                "Error(string)", "NativeTokenHome: invalid receive payable sender"
+            )
         );
     }
 
@@ -94,49 +77,6 @@ contract NativeTokenHomeTest is NativeTokenTransferrerTest, TokenHomeTest {
         vm.expectCall(address(wavax), abi.encodeCall(IWrappedNativeToken.withdraw, (amount)));
         vm.expectEmit(true, true, true, true, address(wavax));
         emit Withdrawal(address(app), amount);
-    }
-
-    function _setUpExpectedSendAndCall(
-        bytes32 sourceBlockchainID,
-        OriginSenderInfo memory originInfo,
-        address recipient,
-        uint256 amount,
-        bytes memory payload,
-        uint256 gasLimit,
-        bool targetHasCode,
-        bool expectSuccess
-    ) internal override {
-        if (targetHasCode) {
-            // Non-zero code length
-            vm.etch(recipient, new bytes(1));
-
-            bytes memory expectedCalldata = abi.encodeCall(
-                INativeSendAndCallReceiver.receiveTokens,
-                (
-                    sourceBlockchainID,
-                    originInfo.tokenTransferrerAddress,
-                    originInfo.senderAddress,
-                    payload
-                )
-            );
-            if (expectSuccess) {
-                vm.mockCall(recipient, amount, expectedCalldata, new bytes(0));
-            } else {
-                vm.mockCallRevert(recipient, amount, expectedCalldata, new bytes(0));
-            }
-            vm.expectCall(recipient, amount, uint64(gasLimit), expectedCalldata);
-        } else {
-            // No code at target
-            vm.etch(recipient, new bytes(0));
-        }
-
-        if (targetHasCode && expectSuccess) {
-            vm.expectEmit(true, true, true, true, address(app));
-            emit CallSucceeded(DEFAULT_RECIPIENT_CONTRACT_ADDRESS, amount);
-        } else {
-            vm.expectEmit(true, true, true, true, address(app));
-            emit CallFailed(DEFAULT_RECIPIENT_CONTRACT_ADDRESS, amount);
-        }
     }
 
     function _setUpExpectedDeposit(
@@ -181,11 +121,11 @@ contract NativeTokenHomeTest is NativeTokenTransferrerTest, TokenHomeTest {
     function _invalidInitialization(
         address teleporterRegistryAddress,
         address teleporterManagerAddress,
-        address wrappedTokenAddress,
+        address tokenAddress,
         bytes memory expectedErrorMessage
-    ) private {
+    ) internal override {
         app = new NativeTokenHomeUpgradeable(ICMInitializable.Allowed);
         vm.expectRevert(expectedErrorMessage);
-        app.initialize(teleporterRegistryAddress, teleporterManagerAddress, 1, wrappedTokenAddress);
+        app.initialize(teleporterRegistryAddress, teleporterManagerAddress, 1, tokenAddress);
     }
 }
