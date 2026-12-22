@@ -21,6 +21,7 @@
         "targetBlockRate": 2,
         "blockGasCostStep": 500000
       },
+      "initialMinDelayMS": 250,
       "warpConfig": {
         "blockTimestamp": 1719343601,
         "requirePrimaryNetworkSigners" : <REQUIRE_PRIMARY_NETWORK_SIGNERS>

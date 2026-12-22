@@ -61,12 +61,13 @@ type LocalAvalancheNetwork struct {
 	validatorManagerSpecializations map[ids.ID]ProxyAddress
 	logger                          logging.Logger
 	deployedL1Specs                 map[string]L1Spec
-	graniteEpochDuration            time.Duration
 }
 
 const (
-	fundedKeyStr         = "56289e99c94b6912bfc12adc093c9b51124f0dc54ac7a766b2bc5ccf558d8027"
-	defaultEpochDuration = 4 * time.Second
+	fundedKeyStr = "56289e99c94b6912bfc12adc093c9b51124f0dc54ac7a766b2bc5ccf558d8027"
+	// A chain only picks up a new P-Chain height when it seals an epoch, so short epochs keep
+	// the tests from waiting on that. GRANITE_EPOCH_DURATION overrides this.
+	defaultEpochDuration = 1 * time.Second
 )
 
 type L1Spec struct {
@@ -244,6 +245,10 @@ func NewLocalAvalancheNetwork(
 
 	defaultFlags := tmpnet.FlagsMap{
 		config.UpgradeFileContentKey: upgradeBase64,
+		// Never bench peers. A validator that is queried while it is still starting up is
+		// otherwise benched for 5 minutes, and its peers report it as disconnected (so with
+		// no uptime) for that long.
+		config.BenchlistBenchProbabilityKey: "1",
 	}
 	defaultFlags.SetDefaults(tmpnet.DefaultE2EFlags())
 	network.DefaultFlags = defaultFlags
@@ -274,7 +279,6 @@ func NewLocalAvalancheNetwork(
 		validatorManagerSpecializations: make(map[ids.ID]ProxyAddress),
 		logger:                          logger,
 		deployedL1Specs:                 deployedL1Specs,
-		graniteEpochDuration:            upgrades.GraniteEpochDuration,
 	}
 
 	return localNetwork
@@ -393,10 +397,8 @@ func (n *LocalAvalancheNetwork) ConvertSubnet(
 		nodes[i].URI = node.URI
 	}
 
-	// Wait for P-Chain to finalize and propagate transactions
-	utils.AdvanceProposerVM(ctx, l1, senderKey, 5)
-	log.Info("Waiting for Granite epoch to complete for ", zap.Duration("duration", n.graniteEpochDuration))
-	time.Sleep(n.graniteEpochDuration)
+	// Advance the L1 to an epoch that reflects the conversion
+	utils.AdvanceL1ToPChainHeight(ctx, utils.GetPChainInfo(cChainInfo), l1, senderKey)
 
 	aggregator := n.GetSignatureAggregator()
 	defer aggregator.Shutdown()
@@ -427,9 +429,7 @@ func (n *LocalAvalancheNetwork) ConvertSubnet(
 			}
 		}
 	}
-	utils.WaitForL1ToSeePChainHeight(ctx, utils.GetPChainInfo(cChainInfo), l1)
-	err = utils.IssueTxsToAdvanceChain(ctx, l1.EVMChainID, senderKey, l1.EthClient, 5)
-	Expect(err).Should(BeNil())
+	utils.AdvanceL1ToPChainHeight(ctx, utils.GetPChainInfo(cChainInfo), l1, senderKey)
 
 	return nodes, validationIDs
 }

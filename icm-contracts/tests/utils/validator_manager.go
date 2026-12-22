@@ -58,7 +58,8 @@ const (
 )
 
 const (
-	// How long WaitForL1ToSeePChainHeight polls before failing the test.
+	// How long WaitForL1ToSeePChainHeight polls, and how long AdvanceL1ToPChainHeight then
+	// builds blocks, before failing the test.
 	pChainHeightWaitTimeout  = 60 * time.Second
 	pChainHeightPollInterval = 500 * time.Millisecond
 
@@ -611,8 +612,7 @@ func InitiateAndCompleteNativeValidatorRegistration(
 		signedWarpMessage.Bytes(),
 	)
 	Expect(err).Should(BeNil())
-	WaitForL1ToSeePChainHeight(ctx, pChainInfo, l1Info)
-	AdvanceProposerVM(ctx, l1Info, fundedKey, 5)
+	AdvanceL1ToPChainHeight(ctx, pChainInfo, l1Info, fundedKey)
 
 	// Construct a L1ValidatorRegistrationMessage Warp message from the P-Chain
 	log.Info("Completing validator registration")
@@ -692,8 +692,7 @@ func InitiateAndCompleteERC20ValidatorRegistration(
 		signedWarpMessage.Bytes(),
 	)
 	Expect(err).Should(BeNil())
-	WaitForL1ToSeePChainHeight(ctx, pChainInfo, l1Info)
-	AdvanceProposerVM(ctx, l1Info, fundedKey, 5)
+	AdvanceL1ToPChainHeight(ctx, pChainInfo, l1Info, fundedKey)
 
 	// Construct a L1ValidatorRegistrationMessage Warp message from the P-Chain
 	log.Info("Completing validator registration")
@@ -763,8 +762,7 @@ func InitiateAndCompletePoAValidatorRegistration(
 		signedWarpMessage.Bytes(),
 	)
 	Expect(err).Should(BeNil())
-	WaitForL1ToSeePChainHeight(ctx, pChainInfo, l1Info)
-	AdvanceProposerVM(ctx, l1Info, ownerKey, 5)
+	AdvanceL1ToPChainHeight(ctx, pChainInfo, l1Info, ownerKey)
 
 	// Construct a L1ValidatorRegistrationMessage Warp message from the P-Chain
 	log.Info("Completing validator registration")
@@ -1282,8 +1280,7 @@ func updateValidatorWeightOnPChain(
 	// Issue a tx to update the validator's weight on the P-Chain
 	_, err := pchainWallet.IssueSetL1ValidatorWeightTx(signedWarpMessage.Bytes())
 	Expect(err).Should(BeNil())
-	WaitForL1ToSeePChainHeight(ctx, pChainInfo, l1Info)
-	AdvanceProposerVM(ctx, l1Info, senderKey, 5)
+	AdvanceL1ToPChainHeight(ctx, pChainInfo, l1Info, senderKey)
 
 	return ConstructL1ValidatorWeightMessage(
 		validationID,
@@ -1345,8 +1342,7 @@ func InitiateAndCompleteEndInitialPoSValidation(
 	// Deliver the Warp message to the P-Chain
 	_, err = pchainWallet.IssueSetL1ValidatorWeightTx(signedWarpMessage.Bytes())
 	Expect(err).Should(BeNil())
-	WaitForL1ToSeePChainHeight(ctx, pChainInfo, l1Info)
-	AdvanceProposerVM(ctx, l1Info, fundedKey, 5)
+	AdvanceL1ToPChainHeight(ctx, pChainInfo, l1Info, fundedKey)
 
 	// Construct a L1ValidatorRegistrationMessage Warp message from the P-Chain
 	log.Info("Completing initial validator removal POS")
@@ -1537,8 +1533,7 @@ func InitiateAndCompleteEndPoSValidation(
 	// Deliver the Warp message to the P-Chain
 	_, err = pchainWallet.IssueSetL1ValidatorWeightTx(signedWarpMessage.Bytes())
 	Expect(err).Should(BeNil())
-	WaitForL1ToSeePChainHeight(ctx, pChainInfo, l1Info)
-	AdvanceProposerVM(ctx, l1Info, fundedKey, 5)
+	AdvanceL1ToPChainHeight(ctx, pChainInfo, l1Info, fundedKey)
 
 	// Construct a L1ValidatorRegistrationMessage Warp message from the P-Chain
 	log.Info("Completing validator removal")
@@ -1620,8 +1615,7 @@ func InitiateAndCompleteEndInitialPoAValidation(
 	// Deliver the Warp message to the P-Chain
 	_, err = pchainWallet.IssueSetL1ValidatorWeightTx(signedWarpMessage.Bytes())
 	Expect(err).Should(BeNil())
-	WaitForL1ToSeePChainHeight(ctx, pChainInfo, l1Info)
-	AdvanceProposerVM(ctx, l1Info, ownerKey, 5)
+	AdvanceL1ToPChainHeight(ctx, pChainInfo, l1Info, ownerKey)
 
 	// Construct a L1ValidatorRegistrationMessage Warp message from the P-Chain
 	log.Info("Completing initial validator removal POA")
@@ -2077,9 +2071,9 @@ func PackInitialValidator(iv interface{}) ([]byte, error) {
 
 // WaitForL1ToSeePChainHeight blocks until every node of [l1] would build its next block on a
 // P-Chain height at least as high as the one currently accepted by the node the P-Chain wallet
-// issues through (pChainInfo.NodeURIs[0]). Call it after issuing a P-Chain transaction and
-// before advancing the L1, so that the L1's subsequent blocks, and the validator set and Warp
-// messages derived from them, reflect that transaction.
+// issues through (pChainInfo.NodeURIs[0]), and returns that height. Call it after issuing a
+// P-Chain transaction and before advancing the L1, so that the L1's subsequent blocks, and the
+// validator set and Warp messages derived from them, reflect that transaction.
 //
 // The nodes run with proposervm-use-current-height, so this normally resolves within a couple
 // of seconds. It also covers nodes that are still restarting, since they cannot answer until
@@ -2089,7 +2083,7 @@ func WaitForL1ToSeePChainHeight(
 	ctx context.Context,
 	pChainInfo testinfo.L1TestInfo,
 	l1 testinfo.L1TestInfo,
-) {
+) uint64 {
 	ctx, cancel := context.WithTimeout(ctx, pChainHeightWaitTimeout)
 	defer cancel()
 	poll := time.NewTicker(pChainHeightPollInterval)
@@ -2135,19 +2129,50 @@ func WaitForL1ToSeePChainHeight(
 			}
 		}
 	}
+	return targetHeight
 }
 
-func AdvanceProposerVM(
+// AdvanceL1ToPChainHeight builds blocks on [l1] until its Granite epoch uses a P-Chain height
+// at least as high as the one the P-Chain has currently accepted. Call it after issuing a
+// P-Chain transaction whose effect (a validator set change, or a Warp message the P-Chain
+// signs) must be visible to transactions on the L1.
+//
+// ACP-181 fixes an epoch's P-Chain height when the previous epoch is sealed, so this needs one
+// block that is built on the new P-Chain height and is timestamped past the end of the current
+// epoch. How many blocks that takes depends on the block time and the epoch duration, so this
+// checks the epoch after every block rather than building a fixed number of them.
+func AdvanceL1ToPChainHeight(
 	ctx context.Context,
+	pChainInfo testinfo.L1TestInfo,
 	l1 testinfo.L1TestInfo,
 	fundedKey *ecdsa.PrivateKey,
-	blocks int,
 ) {
-	log.Info("Advancing proposer VM")
-	for i := 0; i < blocks; i++ {
-		err := IssueTxsToAdvanceChain(
-			ctx, l1.EVMChainID, fundedKey, l1.EthClient, 2,
-		)
-		Expect(err).Should(BeNil())
+	targetHeight := WaitForL1ToSeePChainHeight(ctx, pChainInfo, l1)
+
+	ctx, cancel := context.WithTimeout(ctx, pChainHeightWaitTimeout)
+	defer cancel()
+	blocks := 0
+	for !l1EpochAtPChainHeight(ctx, l1, targetHeight) {
+		err := IssueTxsToAdvanceChain(ctx, l1.EVMChainID, fundedKey, l1.EthClient, 1)
+		Expect(err).Should(BeNil(), "advancing L1 epoch to P-Chain height %d", targetHeight)
+		blocks++
 	}
+	log.Info("L1 epoch reached P-Chain height",
+		zap.Uint64("height", targetHeight),
+		zap.Int("blocksBuilt", blocks),
+	)
+}
+
+// l1EpochAtPChainHeight reports whether the next block of every node of [l1] would be in an
+// epoch whose P-Chain height is at least [targetHeight].
+func l1EpochAtPChainHeight(ctx context.Context, l1 testinfo.L1TestInfo, targetHeight uint64) bool {
+	for _, uri := range l1.NodeURIs {
+		client := proposervm.NewJSONRPCClient(uri, l1.BlockchainID.String())
+		epoch, err := client.GetCurrentEpoch(ctx)
+		Expect(err).Should(BeNil(), "querying current epoch of %s", uri)
+		if epoch.PChainHeight < targetHeight {
+			return false
+		}
+	}
+	return true
 }

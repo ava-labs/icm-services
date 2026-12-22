@@ -121,14 +121,10 @@ func ValidatorChurn(
 	// Refresh the L1 info
 	l1AInfo, l1BInfo = network.GetTwoL1s()
 
-	// Trigger the proposer VM to update its height so that the inner VM can see the new validator set
-	// We have to update all L1s, not just the ones directly involved in this test to ensure that the
-	// proposer VM is updated on all L1s.
+	// Advance each L1 to an epoch that reflects the new validator set, so that the inner VM can
+	// see it. We have to update all L1s, not just the ones directly involved in this test.
 	for _, l1Info := range network.GetL1Infos() {
-		err = utils.IssueTxsToAdvanceChain(
-			ctx, l1Info.EVMChainID, fundedKey, l1Info.EthClient, 5,
-		)
-		Expect(err).Should(BeNil())
+		utils.AdvanceL1ToPChainHeight(ctx, pChainInfo, l1Info, fundedKey)
 	}
 
 	//
