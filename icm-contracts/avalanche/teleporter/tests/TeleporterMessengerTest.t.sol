@@ -21,7 +21,7 @@ import {IERC20} from "@openzeppelin/contracts@5.1.0/token/ERC20/IERC20.sol";
 // Parent contract for TeleporterMessenger tests. Deploys a TeleporterMessenger
 // instance in the test setup, and provides helper methods for sending and
 // receiving empty mock messages.
-contract TeleporterMessengerTest is Test {
+abstract contract TeleporterMessengerTest is Test {
     bytes32 public constant DEFAULT_SOURCE_BLOCKCHAIN_ID =
         bytes32(hex"abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd");
     bytes32 public constant DEFAULT_DESTINATION_BLOCKCHAIN_ID =
@@ -90,16 +90,6 @@ contract TeleporterMessengerTest is Test {
         assertEq(teleporterMessenger.blockchainID(), DEFAULT_DESTINATION_BLOCKCHAIN_ID);
 
         _mockFeeAsset = new UnitTestMockERC20();
-    }
-
-    function testEmptyReceiptQueue() public {
-        assertEq(teleporterMessenger.getReceiptQueueSize(DEFAULT_DESTINATION_BLOCKCHAIN_ID), 0);
-
-        vm.expectRevert("ReceiptQueue: index out of bounds");
-        TeleporterMessageReceipt memory receipt =
-            teleporterMessenger.getReceiptAtIndex(DEFAULT_DESTINATION_BLOCKCHAIN_ID, 0);
-        assertEq(receipt.receivedMessageNonce, 0);
-        assertEq(receipt.relayerRewardAddress, address(0));
     }
 
     /*
@@ -198,33 +188,23 @@ contract TeleporterMessengerTest is Test {
         teleporterMessenger.receiveCrossChainMessage(0, relayerRewardAddress);
     }
 
-    function _receiveMessageSentToEOA()
-        internal
-        returns (bytes32, address, TeleporterMessage memory)
-    {
-        // Create valid mock message data, we will mock out the execution of the
-        // message itself so it doesn't matter what it is.
-        bytes memory messageData = new bytes(1);
-
-        // Construct the test message to be received. By default, the destination
-        // address will be the DEFAULT_DESTINATION_ADDRESS.
-        uint256 messageNonce = 9;
-        TeleporterMessage memory messageToReceive =
-            _createMockTeleporterMessage(messageNonce, messageData);
+    // Receives the given message from DEFAULT_SOURCE_BLOCKCHAIN_ID, and checks that it is
+    // delivered and that its execution succeeds or fails as expected.
+    function _receiveMessageAndCheckExecution(
+        TeleporterMessage memory messageToReceive,
+        bool expectSuccess
+    ) internal {
         WarpMessage memory warpMessage =
             _createDefaultWarpMessage(DEFAULT_SOURCE_BLOCKCHAIN_ID, abi.encode(messageToReceive));
         bytes32 messageID = teleporterMessenger.calculateMessageID(
-            DEFAULT_SOURCE_BLOCKCHAIN_ID, DEFAULT_DESTINATION_BLOCKCHAIN_ID, messageNonce
+            DEFAULT_SOURCE_BLOCKCHAIN_ID,
+            DEFAULT_DESTINATION_BLOCKCHAIN_ID,
+            messageToReceive.messageNonce
         );
 
         // We have to mock the precompile call so that it doesn't revert in the tests.
         _setUpSuccessGetVerifiedWarpMessageMock(0, warpMessage);
 
-        // Mock there being no code at the destination address which will be called
-        // when the message is executed. This mimics the default destination address being an EOA.
-        vm.etch(DEFAULT_DESTINATION_ADDRESS, new bytes(0));
-
-        // Receive the message - which should fail execution.
         vm.expectEmit(true, true, true, true, address(teleporterMessenger));
         emit ReceiveCrossChainMessage(
             messageID,
@@ -234,8 +214,33 @@ contract TeleporterMessengerTest is Test {
             messageToReceive
         );
         vm.expectEmit(true, true, true, true, address(teleporterMessenger));
-        emit MessageExecutionFailed(messageID, DEFAULT_SOURCE_BLOCKCHAIN_ID, messageToReceive);
+        if (expectSuccess) {
+            emit MessageExecuted(messageID, DEFAULT_SOURCE_BLOCKCHAIN_ID);
+        } else {
+            emit MessageExecutionFailed(messageID, DEFAULT_SOURCE_BLOCKCHAIN_ID, messageToReceive);
+        }
         teleporterMessenger.receiveCrossChainMessage(0, DEFAULT_RELAYER_REWARD_ADDRESS);
+
+        assertTrue(teleporterMessenger.messageReceived(messageID));
+        assertEq(
+            teleporterMessenger.getRelayerRewardAddress(messageID), DEFAULT_RELAYER_REWARD_ADDRESS
+        );
+    }
+
+    function _receiveMessageSentToEOA()
+        internal
+        returns (bytes32, address, TeleporterMessage memory)
+    {
+        // Construct the test message to be received. By default, the destination
+        // address will be the DEFAULT_DESTINATION_ADDRESS. The execution of the message
+        // is mocked out, so it doesn't matter what the message data is.
+        TeleporterMessage memory messageToReceive = _createMockTeleporterMessage(9, new bytes(1));
+
+        // Mock there being no code at the destination address which will be called
+        // when the message is executed. This mimics the default destination address being an EOA.
+        vm.etch(DEFAULT_DESTINATION_ADDRESS, new bytes(0));
+
+        _receiveMessageAndCheckExecution(messageToReceive, false);
 
         return (DEFAULT_SOURCE_BLOCKCHAIN_ID, DEFAULT_DESTINATION_ADDRESS, messageToReceive);
     }

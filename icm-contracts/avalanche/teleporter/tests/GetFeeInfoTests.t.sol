@@ -8,13 +8,6 @@ pragma solidity 0.8.30;
 import {TeleporterMessengerTest, TeleporterMessageReceipt} from "./TeleporterMessengerTest.t.sol";
 
 contract GetFeeInfoTest is TeleporterMessengerTest {
-    // The state of the contract gets reset before each
-    // test is run, with the `setUp()` function being called
-    // each time after deployment.
-    function setUp() public virtual override {
-        TeleporterMessengerTest.setUp();
-    }
-
     function testSuccess() public {
         // First submit a message with a fee
         uint256 feeAmount = 1687435413;
