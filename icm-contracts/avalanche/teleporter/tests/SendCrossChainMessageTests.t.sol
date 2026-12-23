@@ -16,115 +16,26 @@ import {
 import {SafeERC20} from "@openzeppelin/contracts@5.1.0/token/ERC20/utils/SafeERC20.sol";
 
 contract SendCrossChainMessageTest is TeleporterMessengerTest {
-    // The state of the contract gets reset before each
-    // test is run, with the `setUp()` function being called
-    // each time after deployment.
-    function setUp() public virtual override {
-        TeleporterMessengerTest.setUp();
-    }
-
     function testSendMessageNoFee() public {
-        // Arrange
-        uint256 expectedMessageNonce = _getNextMessageNonce();
-        bytes32 expectedMessageID = teleporterMessenger.calculateMessageID(
-            DEFAULT_DESTINATION_BLOCKCHAIN_ID,
-            DEFAULT_DESTINATION_BLOCKCHAIN_ID,
-            expectedMessageNonce
-        );
-        TeleporterMessage memory expectedMessage =
-            _createMockTeleporterMessage(expectedMessageNonce, hex"deadbeef");
-        TeleporterFeeInfo memory feeInfo = TeleporterFeeInfo(address(0), 0);
-        TeleporterMessageInput memory messageInput = TeleporterMessageInput({
-            destinationBlockchainID: DEFAULT_DESTINATION_BLOCKCHAIN_ID,
-            destinationAddress: expectedMessage.destinationAddress,
-            feeInfo: feeInfo,
-            requiredGasLimit: expectedMessage.requiredGasLimit,
-            allowedRelayerAddresses: expectedMessage.allowedRelayerAddresses,
-            message: expectedMessage.message
-        });
-
-        // We have to mock the precompile call so that the test does not revert.
-        vm.mockCall(
-            WARP_PRECOMPILE_ADDRESS,
-            abi.encode(IWarpMessenger.sendWarpMessage.selector),
-            abi.encode(bytes32(0))
-        );
-
-        // Expect the exact message to be passed to the precompile.
-        vm.expectCall(
-            WARP_PRECOMPILE_ADDRESS,
-            abi.encodeCall(IWarpMessenger.sendWarpMessage, (abi.encode(expectedMessage)))
-        );
-
-        // Expect the SendCrossChainMessage event to be emitted.
-        vm.expectEmit(true, true, true, true, address(teleporterMessenger));
-        emit SendCrossChainMessage(
-            expectedMessageID, messageInput.destinationBlockchainID, expectedMessage, feeInfo
-        );
-
-        // Act
-        teleporterMessenger.sendCrossChainMessage(messageInput);
+        _sendMessage(TeleporterFeeInfo(address(0), 0));
 
         // Check receipt queue
-        uint256 queueSize =
-            teleporterMessenger.getReceiptQueueSize(messageInput.destinationBlockchainID);
-        assertEq(queueSize, 0);
+        assertEq(teleporterMessenger.getReceiptQueueSize(DEFAULT_DESTINATION_BLOCKCHAIN_ID), 0);
     }
 
     function testSendMessageWithFee() public {
-        // Arrange
-        // Construct the message to submit.
-        uint256 expectedMessageNonce = _getNextMessageNonce();
-        TeleporterMessage memory expectedMessage =
-            _createMockTeleporterMessage(expectedMessageNonce, hex"deadbeef");
         TeleporterFeeInfo memory feeInfo =
             TeleporterFeeInfo(address(_mockFeeAsset), 13131313131313131313);
-        TeleporterMessageInput memory messageInput = TeleporterMessageInput({
-            destinationBlockchainID: DEFAULT_DESTINATION_BLOCKCHAIN_ID,
-            destinationAddress: expectedMessage.destinationAddress,
-            feeInfo: feeInfo,
-            requiredGasLimit: expectedMessage.requiredGasLimit,
-            allowedRelayerAddresses: expectedMessage.allowedRelayerAddresses,
-            message: expectedMessage.message
-        });
-
-        // We have to mock the precompile call so that the test does not revert.
-        vm.mockCall(
-            WARP_PRECOMPILE_ADDRESS,
-            abi.encode(IWarpMessenger.sendWarpMessage.selector),
-            abi.encode(bytes32(0))
-        );
-
-        // Expect the exact message to be passed to the precompile.
-        vm.expectCall(
-            WARP_PRECOMPILE_ADDRESS,
-            abi.encodeCall(IWarpMessenger.sendWarpMessage, (abi.encode(expectedMessage)))
-        );
-
-        // Expect the SendCrossChainMessage event to be emitted.
-        vm.expectEmit(true, true, true, true, address(teleporterMessenger));
-        emit SendCrossChainMessage(
-            teleporterMessenger.calculateMessageID(
-                DEFAULT_DESTINATION_BLOCKCHAIN_ID,
-                DEFAULT_DESTINATION_BLOCKCHAIN_ID,
-                expectedMessageNonce
-            ),
-            messageInput.destinationBlockchainID,
-            expectedMessage,
-            feeInfo
-        );
 
         // Expect the ERC20 contract transferFrom method to be called to transfer the fee.
         vm.expectCall(
-            messageInput.feeInfo.feeTokenAddress,
+            feeInfo.feeTokenAddress,
             abi.encodeCall(
-                IERC20.transferFrom,
-                (address(this), address(teleporterMessenger), messageInput.feeInfo.amount)
+                IERC20.transferFrom, (address(this), address(teleporterMessenger), feeInfo.amount)
             )
         );
 
-        // Act
-        teleporterMessenger.sendCrossChainMessage(messageInput);
+        _sendMessage(feeInfo);
     }
 
     function testFeeAssetDoesNotExist() public {
@@ -193,6 +104,50 @@ contract SendCrossChainMessageTest is TeleporterMessengerTest {
         });
 
         vm.expectRevert(_formatTeleporterErrorMessage("zero fee asset contract address"));
+        teleporterMessenger.sendCrossChainMessage(messageInput);
+    }
+
+    // Sends a message with the given fee, and checks that the exact message is passed to the
+    // warp precompile and reported in the SendCrossChainMessage event.
+    function _sendMessage(
+        TeleporterFeeInfo memory feeInfo
+    ) private {
+        uint256 expectedMessageNonce = _getNextMessageNonce();
+        bytes32 expectedMessageID = teleporterMessenger.calculateMessageID(
+            DEFAULT_DESTINATION_BLOCKCHAIN_ID,
+            DEFAULT_DESTINATION_BLOCKCHAIN_ID,
+            expectedMessageNonce
+        );
+        TeleporterMessage memory expectedMessage =
+            _createMockTeleporterMessage(expectedMessageNonce, hex"deadbeef");
+        TeleporterMessageInput memory messageInput = TeleporterMessageInput({
+            destinationBlockchainID: DEFAULT_DESTINATION_BLOCKCHAIN_ID,
+            destinationAddress: expectedMessage.destinationAddress,
+            feeInfo: feeInfo,
+            requiredGasLimit: expectedMessage.requiredGasLimit,
+            allowedRelayerAddresses: expectedMessage.allowedRelayerAddresses,
+            message: expectedMessage.message
+        });
+
+        // We have to mock the precompile call so that the test does not revert.
+        vm.mockCall(
+            WARP_PRECOMPILE_ADDRESS,
+            abi.encode(IWarpMessenger.sendWarpMessage.selector),
+            abi.encode(bytes32(0))
+        );
+
+        // Expect the exact message to be passed to the precompile.
+        vm.expectCall(
+            WARP_PRECOMPILE_ADDRESS,
+            abi.encodeCall(IWarpMessenger.sendWarpMessage, (abi.encode(expectedMessage)))
+        );
+
+        // Expect the SendCrossChainMessage event to be emitted.
+        vm.expectEmit(true, true, true, true, address(teleporterMessenger));
+        emit SendCrossChainMessage(
+            expectedMessageID, messageInput.destinationBlockchainID, expectedMessage, feeInfo
+        );
+
         teleporterMessenger.sendCrossChainMessage(messageInput);
     }
 }

@@ -14,13 +14,6 @@ import {
 import {SafeERC20} from "@openzeppelin/contracts@5.1.0/token/ERC20/utils/SafeERC20.sol";
 
 contract AddFeeAmountTest is TeleporterMessengerTest {
-    // The state of the contract gets reset before each
-    // test is run, with the `setUp()` function being called
-    // each time after deployment.
-    function setUp() public virtual override {
-        TeleporterMessengerTest.setUp();
-    }
-
     function testSuccess() public {
         // First submit a message with a small fee
         uint256 originalFeeAmount = 10;

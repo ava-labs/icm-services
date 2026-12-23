@@ -22,13 +22,6 @@ contract MarkReceiptTest is TeleporterMessengerTest {
         address relayerRewardAddress;
     }
 
-    // The state of the contract gets reset before each
-    // test is run, with the `setUp()` function being called
-    // each time after deployment.
-    function setUp() public virtual override {
-        TeleporterMessengerTest.setUp();
-    }
-
     // This test first mocks sending 3 messages (each with fees) to a different L1.
     // It then mocks receiving a message back from that L1 with the receipt information
     // for each of the 3 messages sent, and checks that the relayers can redeem their rewards.
@@ -58,13 +51,7 @@ contract MarkReceiptTest is TeleporterMessengerTest {
             });
         }
         uint256 receivedMessageNonce = 1;
-        TeleporterMessage memory messageToReceive =
-            _createMockTeleporterMessage(receivedMessageNonce, new bytes(0));
-        messageToReceive.receipts = receipts;
-        WarpMessage memory warpMessage =
-            _createDefaultWarpMessage(DEFAULT_SOURCE_BLOCKCHAIN_ID, abi.encode(messageToReceive));
-
-        _setUpSuccessGetVerifiedWarpMessageMock(0, warpMessage);
+        _setUpMessageWithReceipts(receivedMessageNonce, receipts);
 
         // Receive the mock message.
         address expectedRelayerRewardAddress = 0x93753a9eA4C9D6eeed9f64eA92E97ce1f5FBAeDe;
@@ -123,12 +110,7 @@ contract MarkReceiptTest is TeleporterMessengerTest {
         bytes32 receivedMessageID = teleporterMessenger.calculateMessageID(
             DEFAULT_SOURCE_BLOCKCHAIN_ID, DEFAULT_DESTINATION_BLOCKCHAIN_ID, receivedMessageNonce
         );
-        TeleporterMessage memory messageToReceive =
-            _createMockTeleporterMessage(receivedMessageNonce, new bytes(0));
-        messageToReceive.receipts = receipts;
-        WarpMessage memory warpMessage =
-            _createDefaultWarpMessage(DEFAULT_SOURCE_BLOCKCHAIN_ID, abi.encode(messageToReceive));
-        _setUpSuccessGetVerifiedWarpMessageMock(0, warpMessage);
+        _setUpMessageWithReceipts(receivedMessageNonce, receipts);
 
         // Receive the mock message.
         address expectedRelayerRewardAddress = 0x2F20537C2F5c57231866DE9D0CE33d0681a200D4;
@@ -169,13 +151,7 @@ contract MarkReceiptTest is TeleporterMessengerTest {
         bytes32 receivedMessageID = teleporterMessenger.calculateMessageID(
             DEFAULT_SOURCE_BLOCKCHAIN_ID, DEFAULT_DESTINATION_BLOCKCHAIN_ID, receivedMessageNonce
         );
-        TeleporterMessage memory messageToReceive =
-            _createMockTeleporterMessage(receivedMessageNonce, new bytes(0));
-        messageToReceive.receipts = receipts;
-        WarpMessage memory warpMessage =
-            _createDefaultWarpMessage(DEFAULT_SOURCE_BLOCKCHAIN_ID, abi.encode(messageToReceive));
-
-        _setUpSuccessGetVerifiedWarpMessageMock(0, warpMessage);
+        _setUpMessageWithReceipts(receivedMessageNonce, receipts);
 
         // Receive the mock message.
         address expectedRelayerRewardAddress = 0x6DAEF0D63ea44C801b655Fd97fe3804B9bFCC097;
@@ -233,12 +209,7 @@ contract MarkReceiptTest is TeleporterMessengerTest {
         bytes32 receivedMessageID = teleporterMessenger.calculateMessageID(
             DEFAULT_SOURCE_BLOCKCHAIN_ID, DEFAULT_DESTINATION_BLOCKCHAIN_ID, receivedMessageNonce
         );
-        TeleporterMessage memory messageToReceive =
-            _createMockTeleporterMessage(receivedMessageNonce, new bytes(0));
-        messageToReceive.receipts = receipts;
-        WarpMessage memory warpMessage =
-            _createDefaultWarpMessage(DEFAULT_SOURCE_BLOCKCHAIN_ID, abi.encode(messageToReceive));
-        _setUpSuccessGetVerifiedWarpMessageMock(0, warpMessage);
+        _setUpMessageWithReceipts(receivedMessageNonce, receipts);
 
         // Receive the mock message. Both receipts are processed, and the second one saturates the
         // reward rather than reverting the delivery.
@@ -272,5 +243,19 @@ contract MarkReceiptTest is TeleporterMessengerTest {
         // Check that the message hashes for the message receipts we received have been cleared.
         assertEq(teleporterMessenger.getMessageHash(firstMessageID), bytes32(0));
         assertEq(teleporterMessenger.getMessageHash(secondMessageID), bytes32(0));
+    }
+
+    // Mocks the warp precompile to return a message from DEFAULT_SOURCE_BLOCKCHAIN_ID that
+    // carries the given receipts.
+    function _setUpMessageWithReceipts(
+        uint256 receivedMessageNonce,
+        TeleporterMessageReceipt[] memory receipts
+    ) private {
+        TeleporterMessage memory messageToReceive =
+            _createMockTeleporterMessage(receivedMessageNonce, new bytes(0));
+        messageToReceive.receipts = receipts;
+        WarpMessage memory warpMessage =
+            _createDefaultWarpMessage(DEFAULT_SOURCE_BLOCKCHAIN_ID, abi.encode(messageToReceive));
+        _setUpSuccessGetVerifiedWarpMessageMock(0, warpMessage);
     }
 }

@@ -12,13 +12,6 @@ import {
 } from "./TeleporterMessengerTest.t.sol";
 
 contract GetMessageHashTest is TeleporterMessengerTest {
-    // The state of the contract gets reset before each
-    // test is run, with the `setUp()` function being called
-    // each time after deployment.
-    function setUp() public virtual override {
-        TeleporterMessengerTest.setUp();
-    }
-
     function testSuccess() public {
         // Submit a message
         TeleporterMessage memory expectedMessage = TeleporterMessage({

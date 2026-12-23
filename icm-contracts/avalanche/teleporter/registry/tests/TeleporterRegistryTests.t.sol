@@ -13,7 +13,7 @@ import {
     WarpMessage
 } from "@teleporter/TeleporterMessenger.sol";
 
-contract TeleporterRegistryTest is Test {
+abstract contract BaseTeleporterRegistryTest is Test {
     bytes32 public constant MOCK_BLOCK_CHAIN_ID = bytes32(uint256(123456));
     address public constant WARP_PRECOMPILE_ADDRESS = 0x0200000000000000000000000000000000000005;
 
@@ -36,6 +36,62 @@ contract TeleporterRegistryTest is Test {
         teleporterAddress = address(new TeleporterMessenger());
     }
 
+    function _addProtocolVersion(
+        TeleporterRegistry registry,
+        address newProtocolAddress
+    ) internal {
+        uint256 latestVersion = registry.latestVersion();
+        uint32 messageIndex = 0;
+        WarpMessage memory warpMessage =
+            _createWarpOffChainMessage(latestVersion + 1, newProtocolAddress, address(registry));
+        _mockGetVerifiedWarpMessage(messageIndex, warpMessage, true);
+
+        vm.expectEmit(true, true, true, true, address(registry));
+        emit AddProtocolVersion(latestVersion + 1, newProtocolAddress);
+        vm.expectEmit(true, true, true, true, address(registry));
+        emit LatestVersionUpdated(latestVersion, latestVersion + 1);
+        registry.addProtocolVersion(messageIndex);
+    }
+
+    function _mockGetVerifiedWarpMessage(
+        uint32 messageIndex,
+        WarpMessage memory warpMessage,
+        bool isValid
+    ) internal {
+        vm.mockCall(
+            WARP_PRECOMPILE_ADDRESS,
+            abi.encodeCall(IWarpMessenger.getVerifiedWarpMessage, (messageIndex)),
+            abi.encode(warpMessage, isValid)
+        );
+        vm.expectCall(
+            WARP_PRECOMPILE_ADDRESS,
+            abi.encodeCall(IWarpMessenger.getVerifiedWarpMessage, (messageIndex))
+        );
+    }
+
+    function _createWarpOffChainMessage(
+        uint256 version,
+        address protocolAddress,
+        address registryAddress
+    ) internal view returns (WarpMessage memory) {
+        return WarpMessage({
+            sourceChainID: MOCK_BLOCK_CHAIN_ID,
+            originSenderAddress: TeleporterRegistry(registryAddress).VALIDATORS_SOURCE_ADDRESS(),
+            payload: abi.encode(
+                ProtocolRegistryEntry({version: version, protocolAddress: protocolAddress}),
+                registryAddress
+            )
+        });
+    }
+
+    function _formatRegistryErrorMessage(
+        bytes memory errorMessage
+    ) internal pure returns (bytes memory) {
+        return abi.encodePacked("TeleporterRegistry: ", errorMessage);
+    }
+}
+
+contract TeleporterRegistryTest is BaseTeleporterRegistryTest {
     function testAddProtocolVersionBasic() public {
         uint256 latestVersion = teleporterRegistry.latestVersion();
         uint32 messageIndex = 0;
@@ -275,59 +331,5 @@ contract TeleporterRegistryTest is Test {
 
         vm.expectRevert(_formatRegistryErrorMessage("version increment too high"));
         teleporterRegistry.addProtocolVersion(messageIndex);
-    }
-
-    function _addProtocolVersion(
-        TeleporterRegistry registry,
-        address newProtocolAddress
-    ) internal {
-        uint256 latestVersion = registry.latestVersion();
-        uint32 messageIndex = 0;
-        WarpMessage memory warpMessage =
-            _createWarpOffChainMessage(latestVersion + 1, newProtocolAddress, address(registry));
-        _mockGetVerifiedWarpMessage(messageIndex, warpMessage, true);
-
-        vm.expectEmit(true, true, true, true, address(registry));
-        emit AddProtocolVersion(latestVersion + 1, newProtocolAddress);
-        vm.expectEmit(true, true, true, true, address(registry));
-        emit LatestVersionUpdated(latestVersion, latestVersion + 1);
-        registry.addProtocolVersion(messageIndex);
-    }
-
-    function _mockGetVerifiedWarpMessage(
-        uint32 messageIndex,
-        WarpMessage memory warpMessage,
-        bool isValid
-    ) internal {
-        vm.mockCall(
-            WARP_PRECOMPILE_ADDRESS,
-            abi.encodeCall(IWarpMessenger.getVerifiedWarpMessage, (messageIndex)),
-            abi.encode(warpMessage, isValid)
-        );
-        vm.expectCall(
-            WARP_PRECOMPILE_ADDRESS,
-            abi.encodeCall(IWarpMessenger.getVerifiedWarpMessage, (messageIndex))
-        );
-    }
-
-    function _createWarpOffChainMessage(
-        uint256 version,
-        address protocolAddress,
-        address registryAddress
-    ) internal view returns (WarpMessage memory) {
-        return WarpMessage({
-            sourceChainID: MOCK_BLOCK_CHAIN_ID,
-            originSenderAddress: TeleporterRegistry(registryAddress).VALIDATORS_SOURCE_ADDRESS(),
-            payload: abi.encode(
-                ProtocolRegistryEntry({version: version, protocolAddress: protocolAddress}),
-                registryAddress
-            )
-        });
-    }
-
-    function _formatRegistryErrorMessage(
-        bytes memory errorMessage
-    ) internal pure returns (bytes memory) {
-        return abi.encodePacked("TeleporterRegistry: ", errorMessage);
     }
 }

@@ -13,13 +13,6 @@ import {
 } from "./TeleporterMessengerTest.t.sol";
 
 contract GetNextMessageIDTest is TeleporterMessengerTest {
-    // The state of the contract gets reset before each
-    // test is run, with the `setUp()` function being called
-    // each time after deployment.
-    function setUp() public virtual override {
-        TeleporterMessengerTest.setUp();
-    }
-
     function testGetMessageID() public {
         // Generate the next expected message ID manually.
         bytes32 expectedMessageID = teleporterMessenger.calculateMessageID(

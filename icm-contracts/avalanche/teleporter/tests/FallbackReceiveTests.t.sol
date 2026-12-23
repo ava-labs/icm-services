@@ -5,12 +5,7 @@
 
 pragma solidity 0.8.30;
 
-import {
-    TeleporterMessengerTest,
-    TeleporterMessage,
-    WarpMessage,
-    TeleporterMessageReceipt
-} from "./TeleporterMessengerTest.t.sol";
+import {TeleporterMessengerTest, TeleporterMessage} from "./TeleporterMessengerTest.t.sol";
 
 enum FallbackReceiveAction {
     Fail,
@@ -77,40 +72,8 @@ contract FallbackReceiveTest is TeleporterMessengerTest {
     function testFallbackSuccess() public {
         uint256 nonce = destinationContract.nonce();
 
-        // Construct the mock message to be received.
-        TeleporterMessage memory messageToReceive = TeleporterMessage({
-            messageNonce: _getNextMessageNonce(),
-            originSenderAddress: address(this),
-            destinationBlockchainID: DEFAULT_DESTINATION_BLOCKCHAIN_ID,
-            destinationAddress: address(destinationContract),
-            requiredGasLimit: DEFAULT_REQUIRED_GAS_LIMIT,
-            allowedRelayerAddresses: new address[](0),
-            receipts: new TeleporterMessageReceipt[](0),
-            message: abi.encode(FallbackReceiveAction.Succeed)
-        });
-        bytes32 receivedMessageID = teleporterMessenger.calculateMessageID(
-            DEFAULT_SOURCE_BLOCKCHAIN_ID,
-            DEFAULT_DESTINATION_BLOCKCHAIN_ID,
-            messageToReceive.messageNonce
-        );
-        WarpMessage memory warpMessage =
-            _createDefaultWarpMessage(DEFAULT_SOURCE_BLOCKCHAIN_ID, abi.encode(messageToReceive));
-
-        // Mock the call to the warp precompile to get the message.
-        _setUpSuccessGetVerifiedWarpMessageMock(0, warpMessage);
-
         // Receive the message and check that message execution was successful.
-        vm.expectEmit(true, true, true, true, address(teleporterMessenger));
-        emit ReceiveCrossChainMessage(
-            receivedMessageID,
-            warpMessage.sourceChainID,
-            address(this),
-            DEFAULT_RELAYER_REWARD_ADDRESS,
-            messageToReceive
-        );
-        vm.expectEmit(true, true, true, true, address(teleporterMessenger));
-        emit MessageExecuted(receivedMessageID, DEFAULT_SOURCE_BLOCKCHAIN_ID);
-        teleporterMessenger.receiveCrossChainMessage(0, DEFAULT_RELAYER_REWARD_ADDRESS);
+        _receiveMessageAndCheckExecution(_createMessage(FallbackReceiveAction.Succeed), true);
 
         // Check that the nonce was incremented.
         assertEq(destinationContract.nonce(), nonce + 1);
@@ -119,44 +82,19 @@ contract FallbackReceiveTest is TeleporterMessengerTest {
     function testFallbackFail() public {
         uint256 nonce = destinationContract.nonce();
 
-        // Construct the mock message to be received.
-        TeleporterMessage memory messageToReceive = TeleporterMessage({
-            messageNonce: _getNextMessageNonce(),
-            originSenderAddress: address(this),
-            destinationBlockchainID: DEFAULT_DESTINATION_BLOCKCHAIN_ID,
-            destinationAddress: address(destinationContract),
-            requiredGasLimit: DEFAULT_REQUIRED_GAS_LIMIT,
-            allowedRelayerAddresses: new address[](0),
-            receipts: new TeleporterMessageReceipt[](0),
-            message: abi.encode(FallbackReceiveAction.Fail)
-        });
-        bytes32 receivedMessageID = teleporterMessenger.calculateMessageID(
-            DEFAULT_SOURCE_BLOCKCHAIN_ID,
-            DEFAULT_DESTINATION_BLOCKCHAIN_ID,
-            messageToReceive.messageNonce
-        );
-        WarpMessage memory warpMessage =
-            _createDefaultWarpMessage(DEFAULT_SOURCE_BLOCKCHAIN_ID, abi.encode(messageToReceive));
-
-        // Mock the call to the warp precompile to get the message.
-        _setUpSuccessGetVerifiedWarpMessageMock(0, warpMessage);
-
         // Receive the message and check that message execution failed.
-        vm.expectEmit(true, true, true, true, address(teleporterMessenger));
-        emit ReceiveCrossChainMessage(
-            receivedMessageID,
-            warpMessage.sourceChainID,
-            address(this),
-            DEFAULT_RELAYER_REWARD_ADDRESS,
-            messageToReceive
-        );
-        vm.expectEmit(true, true, true, true, address(teleporterMessenger));
-        emit MessageExecutionFailed(
-            receivedMessageID, DEFAULT_SOURCE_BLOCKCHAIN_ID, messageToReceive
-        );
-        teleporterMessenger.receiveCrossChainMessage(0, DEFAULT_RELAYER_REWARD_ADDRESS);
+        _receiveMessageAndCheckExecution(_createMessage(FallbackReceiveAction.Fail), false);
 
-        // Check that the nonce was not changed.
+        // Check that the nonce was not incremented.
         assertEq(destinationContract.nonce(), nonce);
+    }
+
+    function _createMessage(
+        FallbackReceiveAction action
+    ) private view returns (TeleporterMessage memory) {
+        TeleporterMessage memory message =
+            _createMockTeleporterMessage(_getNextMessageNonce(), abi.encode(action));
+        message.destinationAddress = address(destinationContract);
+        return message;
     }
 }

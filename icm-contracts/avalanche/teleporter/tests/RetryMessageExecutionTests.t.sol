@@ -5,12 +5,7 @@
 
 pragma solidity 0.8.30;
 
-import {
-    TeleporterMessengerTest,
-    TeleporterMessage,
-    TeleporterMessageReceipt,
-    WarpMessage
-} from "./TeleporterMessengerTest.t.sol";
+import {TeleporterMessengerTest, TeleporterMessage} from "./TeleporterMessengerTest.t.sol";
 import {ITeleporterMessenger} from "../ITeleporterMessenger.sol";
 import {ITeleporterReceiver} from "../ITeleporterReceiver.sol";
 
@@ -111,16 +106,8 @@ contract RetryMessageExecutionTest is TeleporterMessengerTest {
 
     function testMessageHashNotFound() public {
         // Retrying a message that never was delivered should always fail.
-        TeleporterMessage memory fakeMessage = TeleporterMessage({
-            messageNonce: 12345,
-            originSenderAddress: address(this),
-            destinationBlockchainID: DEFAULT_DESTINATION_BLOCKCHAIN_ID,
-            destinationAddress: address(destinationContract),
-            requiredGasLimit: DEFAULT_REQUIRED_GAS_LIMIT,
-            allowedRelayerAddresses: new address[](0),
-            receipts: new TeleporterMessageReceipt[](0),
-            message: new bytes(0)
-        });
+        TeleporterMessage memory fakeMessage = _createMockTeleporterMessage(12345, new bytes(0));
+        fakeMessage.destinationAddress = address(destinationContract);
 
         vm.expectRevert(_formatTeleporterErrorMessage("message not found"));
         teleporterMessenger.retryMessageExecution(DEFAULT_SOURCE_BLOCKCHAIN_ID, fakeMessage);
@@ -189,51 +176,19 @@ contract RetryMessageExecutionTest is TeleporterMessengerTest {
         } else {
             action = FlakyMessageReceiverAction.ReceiveMessage;
         }
-        TeleporterMessage memory messageToReceive = TeleporterMessage({
-            messageNonce: 42,
-            originSenderAddress: address(this),
-            destinationBlockchainID: DEFAULT_DESTINATION_BLOCKCHAIN_ID,
-            destinationAddress: address(destinationContract),
-            requiredGasLimit: DEFAULT_REQUIRED_GAS_LIMIT,
-            allowedRelayerAddresses: new address[](0),
-            receipts: new TeleporterMessageReceipt[](0),
-            message: abi.encode(action, abi.encode(messageString))
-        });
-        WarpMessage memory warpMessage =
-            _createDefaultWarpMessage(DEFAULT_SOURCE_BLOCKCHAIN_ID, abi.encode(messageToReceive));
-        bytes32 messageID = teleporterMessenger.calculateMessageID(
-            DEFAULT_SOURCE_BLOCKCHAIN_ID,
-            DEFAULT_DESTINATION_BLOCKCHAIN_ID,
-            messageToReceive.messageNonce
-        );
-
-        // Mock the call to the warp precompile to get the message.
-        _setUpSuccessGetVerifiedWarpMessageMock(0, warpMessage);
+        TeleporterMessage memory messageToReceive =
+            _createMockTeleporterMessage(42, abi.encode(action, abi.encode(messageString)));
+        messageToReceive.destinationAddress = address(destinationContract);
 
         // Receive the message in a block with an even height.
         // The message should be successfully received, but its execution should fail.
         vm.roll(12);
-        vm.expectEmit(true, true, true, true, address(teleporterMessenger));
-        emit ReceiveCrossChainMessage(
-            messageID,
-            warpMessage.sourceChainID,
-            address(this),
-            DEFAULT_RELAYER_REWARD_ADDRESS,
-            messageToReceive
-        );
-        vm.expectEmit(true, true, true, true, address(teleporterMessenger));
-        emit MessageExecutionFailed(messageID, DEFAULT_SOURCE_BLOCKCHAIN_ID, messageToReceive);
-        teleporterMessenger.receiveCrossChainMessage(0, DEFAULT_RELAYER_REWARD_ADDRESS);
+        _receiveMessageAndCheckExecution(messageToReceive, false);
 
-        // Check that the message execution didn't have any effect, but
-        // the message was marked as marked as delivered.
+        // Check that the message execution didn't have any effect.
         assertEq(destinationContract.latestMessage(), "");
         assertEq(destinationContract.latestMessageSenderSubnetID(), bytes32(0));
         assertEq(destinationContract.latestMessageSenderAddress(), address(0));
-        assertEq(
-            teleporterMessenger.getRelayerRewardAddress(messageID), DEFAULT_RELAYER_REWARD_ADDRESS
-        );
-        assertTrue(teleporterMessenger.messageReceived(messageID));
 
         return (DEFAULT_SOURCE_BLOCKCHAIN_ID, messageToReceive, messageString);
     }
