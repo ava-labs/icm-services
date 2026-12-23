@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/ava-labs/avalanchego/utils/logging"
@@ -95,11 +94,7 @@ func RevertingDeliveryCount(ctx context.Context, metricsPort uint16) (float64, e
 // RelayerCheckpoint returns the block height the relayer has committed for [relayerID]. It reads
 // the relayer's JSON database from disk, so it can be polled while the relayer is running.
 func RelayerCheckpoint(db database.RelayerDatabase, relayerID common.Hash) (uint64, error) {
-	data, err := db.Get(relayerID, database.LatestProcessedBlockKey)
-	if err != nil {
-		return 0, err
-	}
-	return strconv.ParseUint(string(data), 10, 64)
+	return db.GetLatestProcessedBlockHeight(relayerID)
 }
 
 // ExpectRelayerHealthy asserts that the relayer's health endpoint answers, which it only does

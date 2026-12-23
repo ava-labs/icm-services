@@ -12,7 +12,6 @@ package mocks
 import (
 	reflect "reflect"
 
-	database "github.com/ava-labs/icm-services/relayer/database"
 	common "github.com/ava-labs/libevm/common"
 	gomock "go.uber.org/mock/gomock"
 )
@@ -55,31 +54,31 @@ func (mr *MockRelayerDatabaseMockRecorder) Close() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Close", reflect.TypeOf((*MockRelayerDatabase)(nil).Close))
 }
 
-// Get mocks base method.
-func (m *MockRelayerDatabase) Get(relayerID common.Hash, key database.DataKey) ([]byte, error) {
+// GetLatestProcessedBlockHeight mocks base method.
+func (m *MockRelayerDatabase) GetLatestProcessedBlockHeight(relayerID common.Hash) (uint64, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Get", relayerID, key)
-	ret0, _ := ret[0].([]byte)
+	ret := m.ctrl.Call(m, "GetLatestProcessedBlockHeight", relayerID)
+	ret0, _ := ret[0].(uint64)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// Get indicates an expected call of Get.
-func (mr *MockRelayerDatabaseMockRecorder) Get(relayerID, key any) *gomock.Call {
+// GetLatestProcessedBlockHeight indicates an expected call of GetLatestProcessedBlockHeight.
+func (mr *MockRelayerDatabaseMockRecorder) GetLatestProcessedBlockHeight(relayerID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get", reflect.TypeOf((*MockRelayerDatabase)(nil).Get), relayerID, key)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetLatestProcessedBlockHeight", reflect.TypeOf((*MockRelayerDatabase)(nil).GetLatestProcessedBlockHeight), relayerID)
 }
 
-// Put mocks base method.
-func (m *MockRelayerDatabase) Put(relayerID common.Hash, key database.DataKey, value []byte) error {
+// PutLatestProcessedBlockHeight mocks base method.
+func (m *MockRelayerDatabase) PutLatestProcessedBlockHeight(relayerID common.Hash, height uint64) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Put", relayerID, key, value)
+	ret := m.ctrl.Call(m, "PutLatestProcessedBlockHeight", relayerID, height)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
-// Put indicates an expected call of Put.
-func (mr *MockRelayerDatabaseMockRecorder) Put(relayerID, key, value any) *gomock.Call {
+// PutLatestProcessedBlockHeight indicates an expected call of PutLatestProcessedBlockHeight.
+func (mr *MockRelayerDatabaseMockRecorder) PutLatestProcessedBlockHeight(relayerID, height any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Put", reflect.TypeOf((*MockRelayerDatabase)(nil).Put), relayerID, key, value)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutLatestProcessedBlockHeight", reflect.TypeOf((*MockRelayerDatabase)(nil).PutLatestProcessedBlockHeight), relayerID, height)
 }

@@ -76,10 +76,9 @@ func newTestCheckpointManagerForRelayer(
 ) *checkpoint.CheckpointManager {
 	t.Helper()
 	db := mock_database.NewMockRelayerDatabase(ctrl)
-	db.EXPECT().Get(gomock.Any(), gomock.Any()).Return([]byte("0"), nil).AnyTimes()
-	db.EXPECT().Put(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+	db.EXPECT().PutLatestProcessedBlockHeight(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 
-	cm, err := checkpoint.NewCheckpointManager(
+	return checkpoint.NewCheckpointManager(
 		logging.NoLog{},
 		metrics,
 		db,
@@ -87,8 +86,6 @@ func newTestCheckpointManagerForRelayer(
 		id,
 		0,
 	)
-	require.NoError(t, err)
-	return cm
 }
 
 func newTestApplicationRelayer(

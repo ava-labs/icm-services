@@ -5,8 +5,8 @@ package database
 
 import (
 	"fmt"
-	"math/big"
-	"strconv"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -14,6 +14,7 @@ import (
 	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func createRelayerIDs(blockchainIDs []ids.ID) []RelayerID {
@@ -61,18 +62,14 @@ func TestConcurrentWriteReadSingleChain(t *testing.T) {
 	finalTargetValue := uint64(11)
 	testWrite(jsonStorage, relayerIDs[0], finalTargetValue)
 
-	latestProcessedBlockData, err := jsonStorage.Get(relayerIDs[0].ID, LatestProcessedBlockKey)
+	latestProcessedBlock, err := jsonStorage.GetLatestProcessedBlockHeight(relayerIDs[0].ID)
 	if err != nil {
 		t.Fatalf("failed to retrieve from JSON storage. err: %v", err)
-	}
-	latestProcessedBlock, success := new(big.Int).SetString(string(latestProcessedBlockData), 10)
-	if !success {
-		t.Fatalf("failed to convert latest block to big.Int. err: %v", err)
 	}
 	assert.Equal(
 		t,
 		finalTargetValue,
-		latestProcessedBlock.Uint64(),
+		latestProcessedBlock,
 		"latest processed block height is not correct.",
 	)
 }
@@ -107,18 +104,14 @@ func TestConcurrentWriteReadMultipleChains(t *testing.T) {
 	}
 
 	for i, relayerID := range relayerIDs {
-		latestProcessedBlockData, err := jsonStorage.Get(relayerID.ID, LatestProcessedBlockKey)
+		latestProcessedBlock, err := jsonStorage.GetLatestProcessedBlockHeight(relayerID.ID)
 		if err != nil {
 			t.Fatalf("failed to retrieve from JSON storage. networkID: %d err: %v", i, err)
-		}
-		latestProcessedBlock, success := new(big.Int).SetString(string(latestProcessedBlockData), 10)
-		if !success {
-			t.Fatalf("failed to convert latest block to big.Int. err: %v", err)
 		}
 		assert.Equal(
 			t,
 			finalTargetValue,
-			latestProcessedBlock.Uint64(),
+			latestProcessedBlock,
 			fmt.Sprintf("latest processed block height is not correct. networkID: %d", i),
 		)
 	}
@@ -135,9 +128,45 @@ func setupJsonStorage(t *testing.T, relayerIDs []RelayerID) *JSONFileStorage {
 }
 
 func testWrite(storage *JSONFileStorage, relayerID RelayerID, height uint64) {
-	err := storage.Put(relayerID.ID, LatestProcessedBlockKey, []byte(strconv.FormatUint(height, 10)))
+	err := storage.PutLatestProcessedBlockHeight(relayerID.ID, height)
 	if err != nil {
 		fmt.Printf("failed to put data: %v", err)
 		return
 	}
+}
+
+// A relayer ID that has no height yet reports ErrKeyNotFound, and one the storage was not
+// configured with is a misconfiguration.
+func TestGetLatestProcessedBlockHeightNotFound(t *testing.T) {
+	relayerIDs := createRelayerIDs([]ids.ID{ids.GenerateTestID(), ids.GenerateTestID()})
+	jsonStorage := setupJsonStorage(t, relayerIDs[:1])
+
+	_, err := jsonStorage.GetLatestProcessedBlockHeight(relayerIDs[0].ID)
+	require.ErrorIs(t, err, ErrKeyNotFound)
+
+	_, err = jsonStorage.GetLatestProcessedBlockHeight(relayerIDs[1].ID)
+	require.ErrorIs(t, err, ErrDatabaseMisconfiguration)
+}
+
+// The height is stored on disk as a decimal string under the "latestProcessedBlock" key, which
+// is the layout existing relayer deployments have. A second instance over the same directory
+// reads it back.
+func TestLatestProcessedBlockHeightFileFormat(t *testing.T) {
+	relayerIDs := createRelayerIDs([]ids.ID{ids.GenerateTestID()})
+	relayerID := relayerIDs[0].ID
+	storageDir := t.TempDir()
+	jsonStorage, err := NewJSONFileStorage(logging.NoLog{}, storageDir, relayerIDs)
+	require.NoError(t, err)
+
+	require.NoError(t, jsonStorage.PutLatestProcessedBlockHeight(relayerID, 123))
+
+	contents, err := os.ReadFile(filepath.Join(storageDir, relayerID.String()+".json"))
+	require.NoError(t, err)
+	require.JSONEq(t, `{"latestProcessedBlock": "123"}`, string(contents))
+
+	reopened, err := NewJSONFileStorage(logging.NoLog{}, storageDir, relayerIDs)
+	require.NoError(t, err)
+	height, err := reopened.GetLatestProcessedBlockHeight(relayerID)
+	require.NoError(t, err)
+	require.Equal(t, uint64(123), height)
 }
