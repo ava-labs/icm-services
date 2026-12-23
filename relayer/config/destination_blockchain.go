@@ -146,17 +146,9 @@ func (s *DestinationBlockchain) GetBlockchainID() ids.ID {
 }
 
 func (s *DestinationBlockchain) initializeWarpConfigs(ctx context.Context) error {
-	blockchainID, err := ids.FromString(s.BlockchainID)
-	if err != nil {
-		return fmt.Errorf("invalid blockchainID in configuration. error: %w", err)
-	}
-	subnetID, err := ids.FromString(s.SubnetID)
-	if err != nil {
-		return fmt.Errorf("invalid subnetID in configuration. error: %w", err)
-	}
 	// If the destination blockchain is the primary network, use the default quorum
 	// primary network signers here are irrelevant and can be left at default value
-	if subnetID == constants.PrimaryNetworkID {
+	if s.subnetID == constants.PrimaryNetworkID {
 		s.warpConfig = WarpConfig{
 			QuorumNumerator: warp.WarpDefaultQuorumNumerator,
 		}
@@ -170,12 +162,12 @@ func (s *DestinationBlockchain) initializeWarpConfigs(ctx context.Context) error
 		s.RPCEndpoint.QueryParams,
 	)
 	if err != nil {
-		return fmt.Errorf("failed to dial destination blockchain %s: %w", blockchainID, err)
+		return fmt.Errorf("failed to dial destination blockchain %s: %w", s.blockchainID, err)
 	}
 	defer client.Close()
 	subnetWarpConfig, err := getWarpConfig(&rpcClient{c: client})
 	if err != nil {
-		return fmt.Errorf("failed to fetch warp config for blockchain %s: %w", blockchainID, err)
+		return fmt.Errorf("failed to fetch warp config for blockchain %s: %w", s.blockchainID, err)
 	}
 	s.warpConfig = warpConfigFromSubnetWarpConfig(*subnetWarpConfig)
 	return nil

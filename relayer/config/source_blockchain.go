@@ -93,6 +93,17 @@ func (s *SourceBlockchain) Validate(destinationBlockchainIDs *set.Set[string]) e
 	}
 	s.subnetID = subnetID
 
+	// Destinations are matched by ID rather than by string, since the same ID may be written
+	// cb58-encoded in one place and hex-encoded in another.
+	destinationIDs := set.NewSet[ids.ID](destinationBlockchainIDs.Len())
+	for blockchainIDStr := range *destinationBlockchainIDs {
+		destinationID, err := utils.HexOrCB58ToID(blockchainIDStr)
+		if err != nil {
+			return fmt.Errorf("invalid destination blockchainID '%s' in configuration. error: %w", blockchainIDStr, err)
+		}
+		destinationIDs.Add(destinationID)
+	}
+
 	// If the list of supported destinations is empty, populate with all of the configured destinations
 	if len(s.SupportedDestinations) == 0 {
 		for _, blockchainIDStr := range destinationBlockchainIDs.List() {
@@ -106,7 +117,7 @@ func (s *SourceBlockchain) Validate(destinationBlockchainIDs *set.Set[string]) e
 		if err != nil {
 			return fmt.Errorf("invalid blockchainID in configuration. error: %w", err)
 		}
-		if !destinationBlockchainIDs.Contains(dest.BlockchainID) {
+		if !destinationIDs.Contains(blockchainID) {
 			return fmt.Errorf(
 				"configured source subnet %s has a supported destination blockchain ID %s that is not configured as a destination blockchain", //nolint:lll
 				s.SubnetID,

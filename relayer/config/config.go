@@ -124,14 +124,18 @@ func (c *Config) Validate() error {
 	blockchainIDToSubnetID := make(map[ids.ID]ids.ID)
 
 	// Validate the destination chains
+	// Uniqueness is checked on the parsed IDs, so that one chain cannot be configured twice by
+	// writing its ID cb58-encoded once and hex-encoded once.
 	destinationChains := set.NewSet[string](len(c.DestinationBlockchains))
+	destinationIDs := set.NewSet[ids.ID](len(c.DestinationBlockchains))
 	for _, s := range c.DestinationBlockchains {
 		if err := s.Validate(); err != nil {
 			return fmt.Errorf("failed to validate destination blockchain %s: %w", s.BlockchainID, err)
 		}
-		if destinationChains.Contains(s.BlockchainID) {
+		if destinationIDs.Contains(s.blockchainID) {
 			return errors.New("configured destination subnets must have unique chain IDs")
 		}
+		destinationIDs.Add(s.blockchainID)
 		destinationChains.Add(s.BlockchainID)
 		blockchainIDToSubnetID[s.blockchainID] = s.subnetID
 	}
@@ -158,17 +162,17 @@ func (c *Config) Validate() error {
 	}
 
 	// Validate the source chains and store the source subnet and chain IDs for future use
-	sourceBlockchains := set.NewSet[string](len(c.SourceBlockchains))
+	sourceIDs := set.NewSet[ids.ID](len(c.SourceBlockchains))
 	for _, s := range c.SourceBlockchains {
 		// Validate configuration
 		if err := s.Validate(&destinationChains); err != nil {
 			return fmt.Errorf("failed to validate source blockchain %s: %w", s.BlockchainID, err)
 		}
 		// Verify uniqueness
-		if sourceBlockchains.Contains(s.BlockchainID) {
+		if sourceIDs.Contains(s.blockchainID) {
 			return errors.New("configured source subnets must have unique chain IDs")
 		}
-		sourceBlockchains.Add(s.BlockchainID)
+		sourceIDs.Add(s.blockchainID)
 		blockchainIDToSubnetID[s.blockchainID] = s.subnetID
 	}
 	c.blockchainIDToSubnetID = blockchainIDToSubnetID

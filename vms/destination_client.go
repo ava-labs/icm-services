@@ -93,11 +93,7 @@ func CreateDestinationClients(
 		log := logger.With(
 			zap.String("blockchainID", subnetInfo.BlockchainID),
 		)
-		blockchainID, err := ids.FromString(subnetInfo.BlockchainID)
-		if err != nil {
-			log.Error("Failed to decode base-58 encoded source chain ID", zap.Error(err))
-			return nil, err
-		}
+		blockchainID := subnetInfo.GetBlockchainID()
 		if _, ok := destinationClients[blockchainID]; ok {
 			log.Info("Destination client already found for blockchainID. Continuing")
 			continue
