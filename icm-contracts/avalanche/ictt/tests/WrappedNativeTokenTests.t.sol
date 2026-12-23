@@ -22,6 +22,12 @@ contract WrappedNativeTokenTest is Test {
         assertEq(wavax.balanceOf(address(this)), 1);
     }
 
+    function testReceive() public {
+        (bool success,) = address(wavax).call{value: 1}("");
+        assertTrue(success);
+        assertEq(wavax.balanceOf(address(this)), 1);
+    }
+
     function testDepositWithdraw() public {
         uint256 depositAmount = 500;
         uint256 withdrawAmount = 100;

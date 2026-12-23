@@ -32,9 +32,6 @@ func InitializeConnectionsAndCheckStake(
 	network *peers.AppRequestNetwork,
 	cfg *config.Config,
 ) error {
-	for _, subnet := range cfg.GetTrackedSubnets().List() {
-		network.TrackSubnet(ctx, subnet)
-	}
 	cctx, cancel := context.WithTimeout(
 		ctx,
 		time.Duration(cfg.InitialConnectionTimeoutSeconds)*time.Second,
