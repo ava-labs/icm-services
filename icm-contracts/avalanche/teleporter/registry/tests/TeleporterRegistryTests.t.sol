@@ -258,6 +258,36 @@ contract TeleporterRegistryTest is BaseTeleporterRegistryTest {
         teleporterRegistry.getVersionFromAddress(address(this));
     }
 
+    function testGetVersionFromZeroAddress() public {
+        vm.expectRevert(_formatRegistryErrorMessage("zero protocol address"));
+        teleporterRegistry.getVersionFromAddress(address(0));
+    }
+
+    function testInitialEntries() public {
+        address otherTeleporterAddress = address(new TeleporterMessenger());
+        ProtocolRegistryEntry[] memory initialEntries = new ProtocolRegistryEntry[](2);
+        initialEntries[0] = ProtocolRegistryEntry({version: 1, protocolAddress: teleporterAddress});
+        initialEntries[1] =
+            ProtocolRegistryEntry({version: 2, protocolAddress: otherTeleporterAddress});
+
+        // The entries are added to the registry when it is deployed.
+        vm.expectEmit(true, true, true, true);
+        emit AddProtocolVersion(1, teleporterAddress);
+        vm.expectEmit(true, true, true, true);
+        emit LatestVersionUpdated(0, 1);
+        vm.expectEmit(true, true, true, true);
+        emit AddProtocolVersion(2, otherTeleporterAddress);
+        vm.expectEmit(true, true, true, true);
+        emit LatestVersionUpdated(1, 2);
+        TeleporterRegistry registry = new TeleporterRegistry(initialEntries);
+
+        assertEq(registry.latestVersion(), 2);
+        assertEq(registry.getAddressFromVersion(1), teleporterAddress);
+        assertEq(registry.getAddressFromVersion(2), otherTeleporterAddress);
+        assertEq(registry.getVersionFromAddress(teleporterAddress), 1);
+        assertEq(registry.getVersionFromAddress(otherTeleporterAddress), 2);
+    }
+
     function testInvalidWarpMessage() public {
         uint256 latestVersion = teleporterRegistry.latestVersion();
         uint32 messageIndex = 0;

@@ -6,6 +6,8 @@
 pragma solidity 0.8.30;
 
 import {TeleporterRegistryAppUpgradeable} from "../TeleporterRegistryAppUpgradeable.sol";
+import {TeleporterRegistryApp} from "../TeleporterRegistryApp.sol";
+import {ITeleporterReceiver} from "@teleporter/ITeleporterReceiver.sol";
 import {BaseTeleporterRegistryAppTest} from "./BaseTeleporterRegistryAppTests.t.sol";
 import {
     ITeleporterMessenger,
@@ -18,6 +20,8 @@ import {TeleporterMessenger} from "@teleporter/TeleporterMessenger.sol";
 uint32 constant warpMessageIndex = 2;
 
 contract NonReentrantUpgradeableApp is TeleporterRegistryAppUpgradeable {
+    bool public reentered;
+
     function initialize(
         address teleporterRegistryAddress,
         uint256 minTeleporterVersion
@@ -39,13 +43,47 @@ contract NonReentrantUpgradeableApp is TeleporterRegistryAppUpgradeable {
     // The Warp Precompile is mocked to return a message that will call
     // TeleporterRegistryAppUpgradeable.receiveTeleporterMessage which should revert because it is
     // non-reentrant.
+    // This only happens on the first delivery. If the nested delivery were not rejected as
+    // reentrant, it would succeed, and Teleporter would report the message as executed.
     function _receiveTeleporterMessage(
         bytes32,
         address,
         bytes memory
     ) internal override {
+        if (reentered) {
+            return;
+        }
+        reentered = true;
+
         // Call `receiveCrossChainMessage` of the latest version of Teleporter
         getTeleporterMessenger().receiveCrossChainMessage(warpMessageIndex, address(this));
+    }
+
+    // solhint-disable-next-line no-empty-blocks
+    function _checkTeleporterRegistryAppAccess() internal override {}
+}
+
+// The equivalent of NonReentrantUpgradeableApp for the non-upgradeable TeleporterRegistryApp.
+contract NonReentrantApp is TeleporterRegistryApp {
+    bool public reentered;
+
+    constructor(
+        address teleporterRegistryAddress,
+        uint256 minTeleporterVersion
+    ) TeleporterRegistryApp(teleporterRegistryAddress, minTeleporterVersion) {}
+
+    function _receiveTeleporterMessage(
+        bytes32,
+        address,
+        bytes memory
+    ) internal override {
+        if (reentered) {
+            return;
+        }
+        reentered = true;
+
+        // Call `receiveCrossChainMessage` of the latest version of Teleporter
+        _getTeleporterMessenger().receiveCrossChainMessage(warpMessageIndex, address(this));
     }
 
     // solhint-disable-next-line no-empty-blocks
@@ -59,11 +97,12 @@ contract NonReentrantUpgradeableApp is TeleporterRegistryAppUpgradeable {
 // NonreentrantUpgradeableApp::receiveTeleporterMessage
 // The last step should revert because receiveTeleporterMessage (contained in
 // TeleporterRegistryAppUpgradeable) is non-reentrant.
+// The same flow is run with NonReentrantApp for TeleporterRegistryApp.
 abstract contract NonReentrantTest is BaseTeleporterRegistryAppTest {
     bytes public constant DEFAULT_MESSAGE = bytes(hex"1234");
     uint256 public constant DEFAULT_REQUIRED_GAS_LIMIT = 1e6;
 
-    NonReentrantUpgradeableApp public nonReentrantApp;
+    ITeleporterReceiver public nonReentrantApp;
 
     event MessageExecutionFailed(
         bytes32 indexed messageID, bytes32 indexed originBlockchainID, TeleporterMessage message
@@ -72,8 +111,7 @@ abstract contract NonReentrantTest is BaseTeleporterRegistryAppTest {
     event MessageExecuted(bytes32 indexed messageID, bytes32 indexed originBlockchainID);
 
     function setUp() public virtual override {
-        nonReentrantApp = new NonReentrantUpgradeableApp();
-        nonReentrantApp.initialize(address(teleporterRegistry), teleporterRegistry.latestVersion());
+        nonReentrantApp = _deployNonReentrantApp();
     }
 
     function testNonReentrantSameTeleporter() public {
@@ -155,4 +193,8 @@ abstract contract NonReentrantTest is BaseTeleporterRegistryAppTest {
             DEFAULT_SOURCE_BLOCKCHAIN_ID, DEFAULT_ORIGIN_ADDRESS, DEFAULT_MESSAGE
         );
     }
+
+    // Deploys an app, of the type under test, that calls `receiveCrossChainMessage` of the latest
+    // version of Teleporter when it receives a message.
+    function _deployNonReentrantApp() internal virtual returns (ITeleporterReceiver);
 }

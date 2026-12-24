@@ -207,6 +207,49 @@ func TestCreateSignedMessageFailsWithoutSufficientConnectedStake(t *testing.T) {
 	)
 }
 
+// A request that is abandoned while the aggregator is retrying to connect to a quorum of
+// validators must stop retrying, rather than run for the rest of the retry period. Over the API
+// it would otherwise keep holding a connection that its client has already given up.
+func TestCreateSignedMessageStopsConnectingWhenContextIsDone(t *testing.T) {
+	aggregator, _, _, mockNetwork, mockValidatorClient := instantiateDefaultAggregator(t)
+	msg, err := warp.NewUnsignedMessage(0, ids.Empty, []byte{})
+	require.NoError(t, err)
+	mockValidatorClient.EXPECT().GetSubnetID(gomock.Any(), ids.Empty).Return(ids.Empty, nil)
+
+	// Abandon the request once the aggregator has found too little connected stake at least
+	// once, so that it is retrying.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	attempts := 0
+	mockValidatorClient.EXPECT().GetAllValidatorSets(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(context.Context, uint64) (map[ids.ID]validators.WarpSet, error) {
+			attempts++
+			if attempts == 2 {
+				cancel()
+			}
+			return map[ids.ID]validators.WarpSet{
+				ids.Empty: {
+					Validators:  []*validators.Warp{},
+					TotalWeight: 1,
+				},
+			}, nil
+		},
+	).AnyTimes()
+	mockValidatorClient.EXPECT().GetProposedValidators(gomock.Any(), ids.Empty).Return(
+		validators.WarpSet{
+			Validators:  []*validators.Warp{},
+			TotalWeight: 1,
+		},
+		nil,
+	).AnyTimes()
+	mockNetwork.EXPECT().PeerInfo(gomock.Any()).Return([]peer.Info{}).AnyTimes()
+
+	_, err = aggregator.CreateSignedMessage(
+		ctx, logging.NoLog{}, msg, nil, ids.Empty, 80, pchainapi.ProposedHeight)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 2, attempts)
+}
+
 func makeAppRequests(
 	chainID ids.ID,
 	requestID uint32,
