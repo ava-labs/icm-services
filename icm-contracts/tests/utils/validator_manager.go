@@ -3,11 +3,7 @@ package utils
 import (
 	"context"
 	"crypto/ecdsa"
-	"crypto/sha256"
-	"encoding/binary"
-	"fmt"
 	"math/big"
-	"reflect"
 	"time"
 
 	evmclient "github.com/ava-labs/avalanchego/graft/subnet-evm/plugin/evm/client"
@@ -15,7 +11,6 @@ import (
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/warp/messages"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/proto/pb/platformvm"
-	"github.com/ava-labs/avalanchego/utils/crypto/bls"
 	"github.com/ava-labs/avalanchego/utils/units"
 	"github.com/ava-labs/avalanchego/vms/evm/predicate"
 	platformvmclient "github.com/ava-labs/avalanchego/vms/platformvm"
@@ -50,8 +45,6 @@ const (
 	DefaultMinStakeAmount          uint64 = 1e16
 	DefaultMaxStakeAmount          uint64 = 10e18
 	DefaultMaxStakeMultiplier      uint8  = 4
-	DefaultMaxChurnPercentage      uint8  = 20
-	DefaultChurnPeriodSeconds      uint64 = 1
 	DefaultWeightToValueFactor     uint64 = 1e12
 	DefaultPChainAddress           string = "P-local18jma8ppw3nhx5r4ap8clazz0dps7rv5u00z96u"
 	DefaultRewardRecipientAddress  string = "0x000000000000000000000000000000000000002a"
@@ -798,25 +791,6 @@ func InitiateAndCompletePoAValidatorRegistration(
 	return registrationInitiatedEvent
 }
 
-func InitiateEndPoSValidation(
-	ctx context.Context,
-	senderKey *ecdsa.PrivateKey,
-	l1 testinfo.L1TestInfo,
-	stakingManager *istakingmanager.IStakingManager,
-	validationID ids.ID,
-) *types.Receipt {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err := stakingManager.InitiateValidatorRemoval(
-		opts,
-		validationID,
-		false,
-		0,
-	)
-	Expect(err).Should(BeNil())
-	return WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
-}
-
 func ForceInitiateEndPoSValidation(
 	ctx context.Context,
 	senderKey *ecdsa.PrivateKey,
@@ -886,38 +860,6 @@ func ForceInitiateEndPoSValidationWithUptime(
 	abi, err := istakingmanager.IStakingManagerMetaData.GetAbi()
 	Expect(err).Should(BeNil())
 	callData, err := abi.Pack("forceInitiateValidatorRemoval", validationID, true, uint32(0))
-	Expect(err).Should(BeNil())
-	return CallWarpReceiver(
-		ctx,
-		callData,
-		senderKey,
-		l1,
-		stakingManagerAddress,
-		uptimeMsg.Bytes(),
-	)
-}
-
-func InitiateEndPoSValidationWithUptime(
-	ctx context.Context,
-	networkID uint32,
-	signatureAggregator *SignatureAggregator,
-	senderKey *ecdsa.PrivateKey,
-	l1 testinfo.L1TestInfo,
-	stakingManagerAddress common.Address,
-	validationID ids.ID,
-	uptime uint64,
-) *types.Receipt {
-	uptimeMsg := ConstructUptimeProofMessage(
-		validationID,
-		uptime,
-		l1,
-		networkID,
-		signatureAggregator,
-	)
-
-	abi, err := istakingmanager.IStakingManagerMetaData.GetAbi()
-	Expect(err).Should(BeNil())
-	callData, err := abi.Pack("initiateValidatorRemoval", validationID, true, uint32(0))
 	Expect(err).Should(BeNil())
 	return CallWarpReceiver(
 		ctx,
@@ -1647,75 +1589,6 @@ func InitiateAndCompleteEndInitialPoAValidation(
 	Expect(validationEndedEvent.ValidationID[:]).Should(Equal(validationID[:]))
 }
 
-func InitiateAndCompleteEndPoAValidation(
-	ctx context.Context,
-	signatureAggregator *SignatureAggregator,
-	ownerKey *ecdsa.PrivateKey,
-	l1Info testinfo.L1TestInfo,
-	pChainInfo testinfo.L1TestInfo,
-	poaManager *poamanager.PoAManager,
-	poaManagerAddress common.Address,
-	validatorManagerAddress common.Address,
-	validationID ids.ID,
-	weight uint64,
-	nonce uint64,
-	networkID uint32,
-) {
-	receipt := InitiateEndPoAValidation(
-		ctx,
-		ownerKey,
-		l1Info,
-		poaManager,
-		validationID,
-	)
-	acp99Manager, err := acp99manager.NewACP99Manager(validatorManagerAddress, l1Info.EthClient)
-	Expect(err).Should(BeNil())
-	validatorRemovalEvent, err := GetEventFromLogs(
-		receipt.Logs,
-		acp99Manager.ParseInitiatedValidatorRemoval,
-	)
-	Expect(err).Should(BeNil())
-	Expect(validatorRemovalEvent.ValidationID[:]).Should(Equal(validationID[:]))
-	Expect(validatorRemovalEvent.Weight).Should(Equal(weight))
-
-	// Gather subnet-evm Warp signatures for the SetL1ValidatorWeightMessage & relay to the P-Chain
-	// (Sending to the P-Chain will be skipped for now)
-	signedWarpMessage := ConstructSignedWarpMessage(ctx, receipt, l1Info, pChainInfo, nil, signatureAggregator)
-	Expect(err).Should(BeNil())
-
-	// Validate the Warp message, (this will be done on the P-Chain in the future)
-	ValidateL1ValidatorWeightMessage(signedWarpMessage, validationID, 0, nonce)
-
-	// Construct a L1ValidatorRegistrationMessage Warp message from the P-Chain
-	registrationSignedMessage := ConstructL1ValidatorRegistrationMessage(
-		validationID,
-		0,
-		Node{},
-		false,
-		l1Info,
-		pChainInfo,
-		networkID,
-		signatureAggregator,
-	)
-
-	// Deliver the Warp message to the L1
-	receipt = CompleteEndPoAValidation(
-		ctx,
-		ownerKey,
-		l1Info,
-		poaManagerAddress,
-		registrationSignedMessage,
-	)
-
-	// Check that the validator is has been delisted from the staking contract
-	registrationEvent, err := GetEventFromLogs(
-		receipt.Logs,
-		acp99Manager.ParseCompletedValidatorRemoval,
-	)
-	Expect(err).Should(BeNil())
-	Expect(registrationEvent.ValidationID[:]).Should(Equal(validationID[:]))
-}
-
 //
 // P-Chain utils
 //
@@ -1882,51 +1755,6 @@ func ConstructL1ConversionMessage(
 // These will be replaced by the actual implementation on the P-Chain in the future
 //
 
-func ValidateRegisterL1ValidatorMessage(
-	signedWarpMessage *avalancheWarp.Message,
-	nodeID ids.ID,
-	weight uint64,
-	subnetID ids.ID,
-	blsPublicKey [bls.PublicKeyLen]byte,
-) {
-	// Validate the Warp message, (this will be done on the P-Chain in the future)
-	msg, err := warpPayload.ParseAddressedCall(signedWarpMessage.UnsignedMessage.Payload)
-	Expect(err).Should(BeNil())
-	// Check that the addressed call payload is a registered Warp message type
-	var payloadInterface warpMessage.Payload
-	ver, err := warpMessage.Codec.Unmarshal(msg.Payload, &payloadInterface)
-	Expect(err).Should(BeNil())
-	payload, ok := payloadInterface.(*warpMessage.RegisterL1Validator)
-	Expect(ok).Should(BeTrue())
-
-	Expect(ver).Should(Equal(uint16(warpMessage.CodecVersion)))
-	Expect(payload.NodeID).Should(Equal(nodeID))
-	Expect(payload.Weight).Should(Equal(weight))
-	Expect(payload.SubnetID).Should(Equal(subnetID))
-	Expect(payload.BLSPublicKey[:]).Should(Equal(blsPublicKey[:]))
-}
-
-func ValidateL1ValidatorWeightMessage(
-	signedWarpMessage *avalancheWarp.Message,
-	validationID ids.ID,
-	weight uint64,
-	nonce uint64,
-) {
-	msg, err := warpPayload.ParseAddressedCall(signedWarpMessage.UnsignedMessage.Payload)
-	Expect(err).Should(BeNil())
-	// Check that the addressed call payload is a registered Warp message type
-	var payloadInterface warpMessage.Payload
-	ver, err := warpMessage.Codec.Unmarshal(msg.Payload, &payloadInterface)
-	Expect(err).Should(BeNil())
-	payload, ok := payloadInterface.(*warpMessage.L1ValidatorWeight)
-	Expect(ok).Should(BeTrue())
-
-	Expect(ver).Should(Equal(uint16(warpMessage.CodecVersion)))
-	Expect(payload.ValidationID).Should(Equal(validationID))
-	Expect(payload.Weight).Should(Equal(weight))
-	Expect(payload.Nonce).Should(Equal(nonce))
-}
-
 func WaitMinStakeDuration(
 	ctx context.Context,
 	l1 testinfo.L1TestInfo,
@@ -1944,129 +1772,6 @@ func WaitMinStakeDuration(
 		common.Address{},
 		big.NewInt(10),
 	)
-}
-
-func CalculateL1ConversionValidationId(subnetID ids.ID, validatorIdx uint32) ids.ID {
-	preImage := make([]byte, 36)
-	copy(preImage[0:32], subnetID[:])
-	binary.BigEndian.PutUint32(preImage[32:36], validatorIdx)
-	return sha256.Sum256(preImage)
-}
-
-// PackSubnetConversionData defines a packing function that works
-// over any struct instance of SubnetConversionData since the abi-bindings
-// process generates one for each of the different contracts.
-func PackSubnetConversionData(data interface{}) ([]byte, error) {
-	v := reflect.ValueOf(data)
-	if v.Kind() != reflect.Struct {
-		return nil, fmt.Errorf("expected struct, got %s", v.Kind())
-	}
-	// Define required fields and their expected types
-	requiredFields := map[string]reflect.Type{
-		"SubnetID":                     reflect.TypeOf([32]byte{}),
-		"ValidatorManagerBlockchainID": reflect.TypeOf([32]byte{}),
-		"ValidatorManagerAddress":      reflect.TypeOf(common.Address{}),
-		// InitialValidators is a slice of structs and handled separately
-		"InitialValidators": reflect.TypeOf([]struct{}{}),
-	}
-	// Check for required fields and types
-	for fieldName, expectedType := range requiredFields {
-		field := v.FieldByName(fieldName)
-
-		if !field.IsValid() {
-			return nil, fmt.Errorf("field %s is missing", fieldName)
-		}
-		// Allow flexible types for InitialValidators by checking it contains structs
-		if fieldName == "InitialValidators" {
-			if field.Kind() != reflect.Slice || field.Type().Elem().Kind() != reflect.Struct {
-				return nil, fmt.Errorf("field %s has incorrect type: expected a slice of structs", fieldName)
-			}
-		} else {
-			if field.Type() != expectedType {
-				return nil, fmt.Errorf("field %s has incorrect type: expected %s, got %s", fieldName, expectedType, field.Type())
-			}
-		}
-	}
-
-	subnetID := v.FieldByName("SubnetID").Interface().([32]byte)
-	validatorManagerBlockchainID := v.FieldByName("ValidatorManagerBlockchainID").Interface().([32]byte)
-	validatorManagerAddress := v.FieldByName("ValidatorManagerAddress").Interface().(common.Address)
-	initialValidators := v.FieldByName("InitialValidators")
-
-	// Pack each InitialValidator struct
-	packedInitialValidators := make([][]byte, initialValidators.Len())
-	var packedInitialValidatorsLen uint32
-	for i := 0; i < initialValidators.Len(); i++ {
-		iv := initialValidators.Index(i).Interface()
-		ivPacked, err := PackInitialValidator(iv)
-		if err != nil {
-			return nil, fmt.Errorf("failed to pack InitialValidator: %w", err)
-		}
-
-		packedInitialValidators[i] = ivPacked
-		packedInitialValidatorsLen += uint32(len(ivPacked))
-	}
-
-	b := make([]byte, 94+packedInitialValidatorsLen)
-	binary.BigEndian.PutUint16(b[0:2], uint16(warpMessage.CodecVersion))
-	copy(b[2:34], subnetID[:])
-	copy(b[34:66], validatorManagerBlockchainID[:])
-	// These are evm addresses and have lengths of 20 so hardcoding here
-	binary.BigEndian.PutUint32(b[66:70], uint32(20))
-	copy(b[70:90], validatorManagerAddress.Bytes())
-	binary.BigEndian.PutUint32(b[90:94], uint32(initialValidators.Len()))
-	offset := 94
-	for _, ivPacked := range packedInitialValidators {
-		copy(b[offset:offset+len(ivPacked)], ivPacked)
-		offset += len(ivPacked)
-	}
-
-	return b, nil
-}
-
-// PackInitialValidator defines a packing function that works
-// over any struct instance of InitialValidator since the abi-bindings
-// process generates one for each of the different contracts.
-func PackInitialValidator(iv interface{}) ([]byte, error) {
-	v := reflect.ValueOf(iv)
-
-	// Ensure the passed interface is a struct
-	if v.Kind() != reflect.Struct {
-		return nil, fmt.Errorf("expected a struct, got %s", v.Kind())
-	}
-
-	// Define required fields and their expected types
-	requiredFields := map[string]reflect.Type{
-		"NodeID":       reflect.TypeOf([]byte{}),
-		"Weight":       reflect.TypeOf(uint64(0)),
-		"BlsPublicKey": reflect.TypeOf([]byte{}),
-	}
-
-	// Check for required fields and types
-	for fieldName, expectedType := range requiredFields {
-		field := v.FieldByName(fieldName)
-
-		if !field.IsValid() {
-			return nil, fmt.Errorf("field %s is missing", fieldName)
-		}
-
-		if field.Type() != expectedType {
-			return nil, fmt.Errorf("field %s has incorrect type: expected %s, got %s", fieldName, expectedType, field.Type())
-		}
-	}
-
-	// At this point, we know the struct has all required fields with correct types
-	// Use reflection to retrieve field values and perform canonical packing
-	nodeID := v.FieldByName("NodeID").Interface().([]byte)
-	weight := v.FieldByName("Weight").Interface().(uint64)
-	blsPublicKey := v.FieldByName("BlsPublicKey").Interface().([]byte)
-
-	b := make([]byte, 60+len(nodeID))
-	binary.BigEndian.PutUint32(b[0:4], uint32(len(nodeID)))
-	copy(b[4:4+len(nodeID)], nodeID[:])
-	binary.BigEndian.PutUint64(b[4+len(nodeID):4+len(nodeID)+8], weight)
-	copy(b[4+len(nodeID)+8:4+len(nodeID)+8+48], blsPublicKey)
-	return b, nil
 }
 
 // WaitForL1ToSeePChainHeight blocks until every node of [l1] would build its next block on a
