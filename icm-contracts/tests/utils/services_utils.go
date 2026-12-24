@@ -93,19 +93,6 @@ func RunRelayerExecutable(
 	return relayer.stop, relayer.ready
 }
 
-// RunSignatureAggregatorExecutable runs the signature aggregator without waiting for it to start
-// up. The returned channel is closed when the signature aggregator reports that it is healthy, and
-// the returned function stops the signature aggregator and returns once it has exited.
-func RunSignatureAggregatorExecutable(
-	ctx context.Context,
-	log logging.Logger,
-	configPath string,
-	config signatureaggregatorcfg.Config,
-) (context.CancelFunc, chan struct{}) {
-	signatureAggregator := runExecutable(ctx, log, signatureAggregatorAppName, configPath, config.APIPort)
-	return signatureAggregator.stop, signatureAggregator.ready
-}
-
 // StartRelayer runs the relayer and waits for it to report that it is healthy, failing the test
 // if it does not within [startupTimeout]. The returned function stops the relayer and returns once
 // it has exited.
