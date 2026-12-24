@@ -491,7 +491,7 @@ Each entry of a source blockchain's `message-contracts` selects a message protoc
 
   `"destination-blockchain-id": string`
 
-  - The blockchain ID that TeleporterV2 messages use to address the external chain. Setting it enables message delivery to the external chain. If left unset, the relayer only updates the validator set.
+  - The blockchain ID that TeleporterV2 messages use to address the external chain. Setting it enables message delivery to the external chain. If left unset, the relayer only updates the validator set. It must not be the `blockchain-id` of one of the `destination-blockchains`.
 
   `"delivery-private-key": string`
 

@@ -106,12 +106,21 @@ func (s *SourceBlockchain) Validate(destinationBlockchainIDs *set.Set[string]) e
 
 	// If the list of supported destinations is empty, populate with all of the configured destinations
 	if len(s.SupportedDestinations) == 0 {
-		for _, blockchainIDStr := range destinationBlockchainIDs.List() {
+		for _, destinationID := range destinationIDs.List() {
 			s.SupportedDestinations = append(s.SupportedDestinations, &SupportedDestination{
-				BlockchainID: blockchainIDStr,
+				BlockchainID: destinationID.String(),
 			})
 		}
 	}
+	// Each address of a destination may be listed once, whichever encoding the destination's ID
+	// is written in each time. A repeat would create a second relayer under the same relayer ID.
+	// A destination listed without addresses allows any address, which the zero address stands
+	// for here: it is not a valid address to list.
+	type destinationAddress struct {
+		blockchainID ids.ID
+		address      common.Address
+	}
+	listed := set.Set[destinationAddress]{}
 	for _, dest := range s.SupportedDestinations {
 		blockchainID, err := utils.HexOrCB58ToID(dest.BlockchainID)
 		if err != nil {
@@ -140,6 +149,28 @@ func (s *SourceBlockchain) Validate(destinationBlockchainIDs *set.Set[string]) e
 				)
 			}
 			dest.addresses = append(dest.addresses, address)
+		}
+
+		addresses := dest.addresses
+		if len(addresses) == 0 {
+			addresses = []common.Address{utils.ZeroAddress}
+		}
+		for _, address := range addresses {
+			key := destinationAddress{blockchainID: blockchainID, address: address}
+			if listed.Contains(key) {
+				if address == utils.ZeroAddress {
+					return fmt.Errorf(
+						"supported destination blockchain ID %s is listed more than once without addresses",
+						blockchainID,
+					)
+				}
+				return fmt.Errorf(
+					"supported destination blockchain ID %s lists address %s more than once",
+					blockchainID,
+					address,
+				)
+			}
+			listed.Add(key)
 		}
 	}
 
