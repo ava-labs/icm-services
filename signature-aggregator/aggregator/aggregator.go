@@ -191,7 +191,9 @@ func (s *SignatureAggregator) connectToQuorumValidators(
 			zap.Error(err),
 		)
 	}
-	err = utils.WithRetriesTimeout(connectOp, notify, s.connectToValidatorsTimeout)
+	// Stop retrying once the request is abandoned or out of time, rather than holding its
+	// resources, such as an API connection, for the rest of the retry period.
+	err = utils.WithRetriesTimeoutContext(ctx, connectOp, notify, s.connectToValidatorsTimeout)
 	if err != nil {
 		return nil, err
 	}
