@@ -5,8 +5,6 @@ package checkpoint
 
 import (
 	"container/heap"
-	"fmt"
-	"strconv"
 	"sync"
 
 	"github.com/ava-labs/avalanchego/utils/logging"
@@ -31,30 +29,25 @@ type CheckpointManager struct {
 	dirty bool
 }
 
+// NewCheckpointManager creates a CheckpointManager for [relayerID] that considers every block up
+// to [committedHeight] processed. It does not read the database: the caller derives
+// [committedHeight] from [StoredHeight], so that the stored height is only read once.
 func NewCheckpointManager(
 	logger logging.Logger,
 	metrics *CheckpointManagerMetrics,
 	db database.RelayerDatabase,
 	writeSignal chan struct{},
 	relayerID database.RelayerID,
-	startingHeight uint64,
-) (*CheckpointManager, error) {
+	committedHeight uint64,
+) *CheckpointManager {
 	logger = logger.With(zap.Stringer("relayerID", relayerID.ID))
 
 	h := &blockRangeHeap{}
 	heap.Init(h)
 	logger.Info(
 		"Creating checkpoint manager",
-		zap.Uint64("startingHeight", startingHeight),
+		zap.Uint64("committedHeight", committedHeight),
 	)
-
-	storedHeight, err := database.GetLatestProcessedBlockHeight(db, relayerID)
-	if err != nil && !database.IsKeyNotFoundError(err) {
-		logger.Error("Failed to get latest processed block height", zap.Error(err))
-		return nil, fmt.Errorf("failed to get the latest processed block height: %w", err)
-	}
-
-	committedHeight := max(storedHeight, startingHeight)
 
 	metrics.UpdateCommittedHeight(relayerID, committedHeight)
 	metrics.UpdatePendingCommitsHeapLength(relayerID, 0)
@@ -69,7 +62,7 @@ func NewCheckpointManager(
 		lock:            &sync.RWMutex{},
 		pendingCommits:  h,
 		dirty:           true,
-	}, nil
+	}
 }
 
 func (cm *CheckpointManager) Run() {
@@ -88,11 +81,7 @@ func (cm *CheckpointManager) writeToDatabase() {
 	cm.logger.Verbo("Writing height",
 		zap.Uint64("height", cm.committedHeight),
 	)
-	err := cm.database.Put(
-		cm.relayerID.ID,
-		database.LatestProcessedBlockKey,
-		[]byte(strconv.FormatUint(cm.committedHeight, 10)),
-	)
+	err := cm.database.PutLatestProcessedBlockHeight(cm.relayerID.ID, cm.committedHeight)
 	if err != nil {
 		cm.logger.Error("Failed to write latest processed block height", zap.Error(err))
 		return

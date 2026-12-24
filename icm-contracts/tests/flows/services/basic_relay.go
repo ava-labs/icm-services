@@ -131,9 +131,9 @@ func BasicRelay(
 		database.AllAllowedAddress,
 	)
 	// Modify the JSON database to force the relayer to re-process old blocks
-	err = jsonDB.Put(relayerIDA, database.LatestProcessedBlockKey, []byte("0"))
+	err = jsonDB.PutLatestProcessedBlockHeight(relayerIDA, 0)
 	Expect(err).Should(BeNil())
-	err = jsonDB.Put(relayerIDB, database.LatestProcessedBlockKey, []byte("0"))
+	err = jsonDB.PutLatestProcessedBlockHeight(relayerIDB, 0)
 	Expect(err).Should(BeNil())
 
 	// Subscribe to the destination chain

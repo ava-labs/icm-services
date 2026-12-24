@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/ava-labs/avalanchego/utils/logging"
@@ -363,27 +362,19 @@ func AllowedAddresses(
 	Expect(err).Should(BeNil())
 
 	// Fetch the checkpointed heights from the shared database
-	data, err := jsonDB.Get(relayerID1.ID, database.LatestProcessedBlockKey)
-	Expect(err).Should(BeNil())
-	storedHeight1, err := strconv.ParseUint(string(data), 10, 64)
+	storedHeight1, err := jsonDB.GetLatestProcessedBlockHeight(relayerID1.ID)
 	Expect(err).Should(BeNil())
 	Expect(storedHeight1).Should(Equal(height1))
 
-	data, err = jsonDB.Get(relayerID2.ID, database.LatestProcessedBlockKey)
-	Expect(err).Should(BeNil())
-	storedHeight2, err := strconv.ParseUint(string(data), 10, 64)
+	storedHeight2, err := jsonDB.GetLatestProcessedBlockHeight(relayerID2.ID)
 	Expect(err).Should(BeNil())
 	Expect(storedHeight2).Should(Equal(height2))
 
-	data, err = jsonDB.Get(relayerID3.ID, database.LatestProcessedBlockKey)
-	Expect(err).Should(BeNil())
-	storedHeight3, err := strconv.ParseUint(string(data), 10, 64)
+	storedHeight3, err := jsonDB.GetLatestProcessedBlockHeight(relayerID3.ID)
 	Expect(err).Should(BeNil())
 	Expect(storedHeight3).Should(Equal(height3))
 
-	data, err = jsonDB.Get(relayerID4.ID, database.LatestProcessedBlockKey)
-	Expect(err).Should(BeNil())
-	storedHeight4, err := strconv.ParseUint(string(data), 10, 64)
+	storedHeight4, err := jsonDB.GetLatestProcessedBlockHeight(relayerID4.ID)
 	Expect(err).Should(BeNil())
 	Expect(storedHeight4).Should(Equal(height4))
 }
