@@ -1372,6 +1372,56 @@ func TestPopulateSignatureMapFromCache(t *testing.T) {
 	require.Equal(t, connectedValidators.ValidatorSet.Validators[0].Weight, accWeight.Uint64())
 }
 
+// A request must still be able to use every signature it collects, but the cache must keep no
+// more than its per-message limit of them, whatever quorum the caller asked for.
+func TestHandleResponseCachesAtMostTheSignatureLimit(t *testing.T) {
+	const quorumPercentage = 100
+	aggregator, _, _, _, _ := instantiateDefaultAggregator(t)
+	connectedValidators, signers := makeConnectedValidators(maxCachedSignaturesPerMessage + 8)
+	chainID := ids.GenerateTestID()
+	msg, err := warp.NewUnsignedMessage(constants.UnitTestID, chainID, []byte("test"))
+	require.NoError(t, err)
+
+	signatureMap := make(map[int][bls.SignatureLen]byte)
+	accumulatedWeight := big.NewInt(0)
+	var signedMessage *warp.Message
+	for i, validator := range connectedValidators.ValidatorSet.Validators {
+		// Every validator has to sign to reach the quorum, so no earlier response completes it.
+		require.Nil(t, signedMessage)
+
+		signature, err := signers[i].Sign(msg.Bytes())
+		require.NoError(t, err)
+		responseBytes, err := proto.Marshal(&sdk.SignatureResponse{Signature: bls.SignatureToBytes(signature)})
+		require.NoError(t, err)
+
+		signedMessage, err = aggregator.handleResponse(
+			logging.NoLog{},
+			*message.InboundAppResponse(chainID, 1, responseBytes, validator.NodeIDs[0]),
+			connectedValidators,
+			msg,
+			signatureMap,
+			set.NewSet[int](0),
+			accumulatedWeight,
+			quorumPercentage,
+		)
+		require.NoError(t, err)
+	}
+
+	require.NotNil(t, signedMessage)
+	require.NoError(t, signedMessage.Signature.Verify(
+		msg,
+		constants.UnitTestID,
+		connectedValidators.ValidatorSet,
+		quorumPercentage,
+		100,
+	))
+
+	cached, ok := aggregator.signatureCache.Get(msg.ID())
+	require.True(t, ok)
+	// Compare lengths, not require.Len, which would print every signature on failure.
+	require.Equal(t, maxCachedSignaturesPerMessage, len(cached))
+}
+
 // makeConnectedValidatorsWithWeights creates len(weights) connected validators,
 // assigning each its corresponding weight. Validators are returned in canonical
 // (pubkey) order, paired with their signers in the same order.
