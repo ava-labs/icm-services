@@ -170,3 +170,23 @@ func TestLatestProcessedBlockHeightFileFormat(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(123), height)
 }
+
+// A stored value that is not a height is an error of its own, not a missing height. Callers
+// start from another height when none is stored, which must not happen for a height that is
+// stored but unreadable.
+func TestGetLatestProcessedBlockHeightUnreadableValue(t *testing.T) {
+	relayerIDs := createRelayerIDs([]ids.ID{ids.GenerateTestID()})
+	relayerID := relayerIDs[0].ID
+	storageDir := t.TempDir()
+	require.NoError(t, os.WriteFile(
+		filepath.Join(storageDir, relayerID.String()+".json"),
+		[]byte(`{"latestProcessedBlock": "not-a-height"}`),
+		0o644,
+	))
+	jsonStorage, err := NewJSONFileStorage(logging.NoLog{}, storageDir, relayerIDs)
+	require.NoError(t, err)
+
+	_, err = jsonStorage.GetLatestProcessedBlockHeight(relayerID)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrKeyNotFound)
+}

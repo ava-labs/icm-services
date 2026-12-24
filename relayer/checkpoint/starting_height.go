@@ -12,30 +12,39 @@ import (
 )
 
 // StoredHeight returns the latest processed block height the database holds for [relayerID], and
-// whether it holds one.
+// whether it holds one. A stored height that cannot be read is an error, never a missing height:
+// treating it as missing would start the relayer from another height and skip or repeat blocks
+// without saying so.
 func StoredHeight(db database.RelayerDatabase, relayerID database.RelayerID) (uint64, bool, error) {
 	height, err := db.GetLatestProcessedBlockHeight(relayerID.ID)
 	if err == nil {
 		return height, true, nil
 	}
+	if !errors.Is(err, database.ErrKeyNotFound) {
+		return 0, false, err
+	}
 
-	// Check if we have the historical key for the relayerID, which is used by older versions of the relayer.
-	// If we do, we should use that value instead of returning an error.
+	// Nothing is stored under the relayerID. Check if we have the historical key for it, which
+	// is used by older versions of the relayer. If we do, we should use that value.
 	historicalRelayerID := database.CalculateRelayerIDHistorical(
 		relayerID.SourceBlockchainID,
 		relayerID.DestinationBlockchainID,
 		relayerID.OriginSenderAddress,
 		relayerID.DestinationAddress,
 	)
-	if height, historicalErr := db.GetLatestProcessedBlockHeight(historicalRelayerID); historicalErr == nil {
+	height, err = db.GetLatestProcessedBlockHeight(historicalRelayerID)
+	switch {
+	case err == nil:
 		return height, true, nil
-	}
-
-	// Otherwise, go by the original error.
-	if errors.Is(err, database.ErrKeyNotFound) {
+	case errors.Is(err, database.ErrKeyNotFound):
 		return 0, false, nil
+	case errors.Is(err, database.ErrDatabaseMisconfiguration):
+		// JSON storage only holds the relayer IDs it was created with, which never include a
+		// historical one, so it has no historical height to find.
+		return 0, false, nil
+	default:
+		return 0, false, err
 	}
-	return 0, false, err
 }
 
 // StartingHeight determines the height to process from when catching up on missed blocks, given

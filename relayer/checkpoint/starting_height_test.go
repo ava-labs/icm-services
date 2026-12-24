@@ -78,7 +78,9 @@ func TestStoredHeight(t *testing.T) {
 		relayerID.OriginSenderAddress,
 		relayerID.DestinationAddress,
 	)
-	errUnknown := errors.New("connection refused")
+	// Stands for any failure to read a stored height, such as a value that is not a height or
+	// a database that cannot be reached.
+	errUnknown := errors.New("unreadable height")
 
 	type result struct {
 		height uint64
@@ -119,8 +121,16 @@ func TestStoredHeight(t *testing.T) {
 			historical: &result{err: database.ErrDatabaseMisconfiguration},
 		},
 		{
-			name:        "database error",
+			// An unreadable height under the current ID is reported, not replaced by an older
+			// one: the historical ID is not looked up.
+			name:        "error under the current ID",
 			current:     result{err: errUnknown},
+			expectedErr: errUnknown,
+		},
+		{
+			// An unreadable height under the historical ID is reported, not treated as missing.
+			name:        "error under the historical ID",
+			current:     result{err: database.ErrKeyNotFound},
 			historical:  &result{err: errUnknown},
 			expectedErr: errUnknown,
 		},
@@ -146,4 +156,30 @@ func TestStoredHeight(t *testing.T) {
 			require.Equal(t, testCase.expectedFound, found)
 		})
 	}
+}
+
+// JSON storage has no entry for a relayer that has not run yet, and rejects the historical ID it
+// was never configured with. Neither is an error: the relayer simply has no stored height, and a
+// height it then stores is found.
+func TestStoredHeightJSONStorage(t *testing.T) {
+	relayerID := database.NewRelayerID(
+		common.HexToAddress("0xd81545385803bCD83bd59f58Ba2d2c0562387F83"),
+		ids.GenerateTestID(),
+		ids.GenerateTestID(),
+		database.AllAllowedAddress,
+		database.AllAllowedAddress,
+	)
+	db, err := database.NewJSONFileStorage(logging.NoLog{}, t.TempDir(), []database.RelayerID{relayerID})
+	require.NoError(t, err)
+
+	height, found, err := StoredHeight(db, relayerID)
+	require.NoError(t, err)
+	require.False(t, found)
+	require.Zero(t, height)
+
+	require.NoError(t, db.PutLatestProcessedBlockHeight(relayerID.ID, 123))
+	height, found, err = StoredHeight(db, relayerID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, uint64(123), height)
 }
