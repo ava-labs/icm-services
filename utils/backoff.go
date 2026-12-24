@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"context"
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
@@ -19,4 +20,23 @@ func WithRetriesTimeout(
 		backoff.WithMaxElapsedTime(timeout),
 	)
 	return backoff.RetryNotify(operation, expBackOff, notify)
+}
+
+// WithRetriesTimeoutContext is WithRetriesTimeout, except that it also stops retrying once {ctx}
+// is done, without waiting out the backoff in progress, and then returns the error of {ctx}.
+// {operation} is not interrupted, so it should observe {ctx} itself.
+func WithRetriesTimeoutContext(
+	ctx context.Context,
+	operation backoff.Operation,
+	notify backoff.Notify,
+	timeout time.Duration,
+) error {
+	expBackOff := backoff.NewExponentialBackOff(
+		backoff.WithMaxElapsedTime(timeout),
+	)
+	return backoff.RetryNotify(
+		operation,
+		backoff.WithContext(expBackOff, ctx),
+		notify,
+	)
 }

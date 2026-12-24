@@ -54,7 +54,9 @@ The successful `HTTP 200` response format is
 
 The `message` and `justification` bytes are forwarded to validators in a single p2p message, which avalanchego caps at 2 MiB. A request whose serialized form exceeds that cap, or whose request body exceeds roughly twice that (the hex-encoded equivalent), is rejected with `HTTP 413` before any validator is contacted.
 
-The API server keeps at most 128 connections open at once, and further connections wait until one closes. A connection is closed if a request is not received in full within 30 seconds, or if it stays idle for 2 minutes between requests.
+The API server keeps at most 128 connections open at once, and shares them between clients, so that one client cannot hold them all. A client is an IPv4 address or an IPv6 `/48` network. Once 128 connections are open, a new connection is accepted only in place of an open one, which is closed: an idle keep-alive connection of the same client or of a client that holds more connections, or failing that a connection in use by a client that is left with at least as many connections as the new connection's client then holds. A new connection that neither applies to is closed without a response, so a client that opens many connections at once should retry those that are closed. A connection is also closed if a request is not received in full within 30 seconds, or if it stays idle for 2 minutes between requests.
+
+If the API is served through a reverse proxy or load balancer, every request reaches the aggregator from the proxy's address, so the aggregator cannot tell the proxy's clients apart. The proxy must then limit the connections and in-flight requests of each of its clients itself, allowing for a request holding its connection for up to 140 seconds, and the API port should accept connections only from the proxy.
 
 Unsuccessful responses will include an explanatory `application/json` encoded `error` message in the body of the response along with an appropriate `4xx` or `5xx` status code for user input errors or server side errors respectively e.g.:
 
@@ -63,6 +65,10 @@ Unsuccessful responses will include an explanatory `application/json` encoded `e
     "error": "Could not decode message"
 }
 ```
+
+## Health check
+
+`/health` returns `HTTP 200` if the aggregator is connected to enough stake of the Primary Network and of each of the `TrackedSubnetIDs`, and `HTTP 503` otherwise. It is served on both the API port and the metrics port. Point health probes at the metrics port: the API port's connections can all be in use by its clients, while the metrics port's connections are separate, so a probe there is answered regardless of the load on the API. The metrics port has no connection limit of its own and should not be reachable by untrusted clients.
 
 ## Sample workflow
 

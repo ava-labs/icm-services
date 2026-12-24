@@ -6,7 +6,6 @@ package teleporter
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/logging"
@@ -264,66 +263,23 @@ func (m *messageHandler) sender() *messages.Sender {
 // and sending it via SendMessage. It does not retry on failure or checkpoint the height.
 // Returns the transaction hash if the message is successfully relayed.
 func (m *messageHandler) ProcessMessage() (common.Hash, error) {
-	m.logger.Info("Relaying message")
-	shouldSend, err := m.ShouldSendMessage()
-	if err != nil {
-		m.metrics.IncFailedRelayMessageCount("failed to check if message should be sent")
-		return common.Hash{}, fmt.Errorf("failed to check if message should be sent: %w", err)
+	relay := &messages.WarpRelay{
+		Logger:              m.logger,
+		Metrics:             m.metrics,
+		SignatureAggregator: m.signatureAggregator,
+		DestinationClient:   m.destinationClient,
+		UnsignedMessage:     m.unsignedMessage,
+		QuorumNumerator:     m.quorumNumerator,
 	}
-	if !shouldSend {
-		m.logger.Info("Message should not be sent")
-		return common.Hash{}, nil
-	}
-	unsignedMessage := m.unsignedMessage
-
-	startCreateSignedMessageTime := time.Now()
-
 	// The delivery is simulated on this context once the message is signed, so the deadline leaves
 	// time for that on top of the signing.
-	ctx, cancel := context.WithTimeout(context.Background(), utils.DefaultSignAndSimulateTimeout)
-	defer cancel()
-
-	// Determine the appropriate P-Chain height for validator set selection
-	pchainHeight, err := m.destinationClient.GetPChainHeightForDestination(ctx)
-	if err != nil {
-		m.metrics.IncFailedRelayMessageCount("failed to determine P-Chain height")
-		return common.Hash{}, fmt.Errorf("failed to determine P-Chain height for validator set: %w", err)
-	}
-
-	signedMessage, err := m.signatureAggregator.CreateSignedMessage(
-		ctx,
-		m.logger,
-		unsignedMessage,
-		nil,
-		m.signingSubnetID,
-		m.quorumNumerator,
-		pchainHeight,
+	return relay.Run(
+		utils.DefaultSignAndSimulateTimeout,
+		m.ShouldSendMessage,
+		func(ctx context.Context) (common.Hash, error) {
+			return relay.SignAndSend(ctx, m.signingSubnetID, m.SendMessage)
+		},
 	)
-	m.metrics.IncFetchSignatureAppRequestCount()
-	if err != nil {
-		m.metrics.IncFailedRelayMessageCount("failed to create signed warp message via AppRequest network")
-		return common.Hash{}, fmt.Errorf("failed to create signed warp message via AppRequest network: %w", err)
-	}
-
-	// create signed message latency (ms)
-	m.metrics.SetCreateSignedMessageLatencyMS(float64(time.Since(startCreateSignedMessageTime).Milliseconds()))
-
-	txHash, err := m.SendMessage(ctx, signedMessage)
-	if err != nil {
-		m.metrics.IncFailedRelayMessageCount("failed to send warp message")
-		return common.Hash{}, fmt.Errorf("failed to send warp message: %w", err)
-	}
-	if txHash == (common.Hash{}) {
-		// Nothing was sent: the message turned out to be delivered already while sending it.
-		return common.Hash{}, nil
-	}
-	m.logger.Info(
-		"Finished relaying message to destination chain",
-		zap.Stringer("txID", txHash),
-	)
-	m.metrics.IncSuccessfulRelayMessageCount()
-
-	return txHash, nil
 }
 
 // messageDelivered reports whether the destination Teleporter has received the message. Every
