@@ -93,20 +93,40 @@ func (s *SourceBlockchain) Validate(destinationBlockchainIDs *set.Set[string]) e
 	}
 	s.subnetID = subnetID
 
+	// Destinations are matched by ID rather than by string, since the same ID may be written
+	// cb58-encoded in one place and hex-encoded in another.
+	destinationIDs := set.NewSet[ids.ID](destinationBlockchainIDs.Len())
+	for blockchainIDStr := range *destinationBlockchainIDs {
+		destinationID, err := utils.HexOrCB58ToID(blockchainIDStr)
+		if err != nil {
+			return fmt.Errorf("invalid destination blockchainID '%s' in configuration. error: %w", blockchainIDStr, err)
+		}
+		destinationIDs.Add(destinationID)
+	}
+
 	// If the list of supported destinations is empty, populate with all of the configured destinations
 	if len(s.SupportedDestinations) == 0 {
-		for _, blockchainIDStr := range destinationBlockchainIDs.List() {
+		for _, destinationID := range destinationIDs.List() {
 			s.SupportedDestinations = append(s.SupportedDestinations, &SupportedDestination{
-				BlockchainID: blockchainIDStr,
+				BlockchainID: destinationID.String(),
 			})
 		}
 	}
+	// Each address of a destination may be listed once, whichever encoding the destination's ID
+	// is written in each time. A repeat would create a second relayer under the same relayer ID.
+	// A destination listed without addresses allows any address, which the zero address stands
+	// for here: it is not a valid address to list.
+	type destinationAddress struct {
+		blockchainID ids.ID
+		address      common.Address
+	}
+	listed := set.Set[destinationAddress]{}
 	for _, dest := range s.SupportedDestinations {
 		blockchainID, err := utils.HexOrCB58ToID(dest.BlockchainID)
 		if err != nil {
 			return fmt.Errorf("invalid blockchainID in configuration. error: %w", err)
 		}
-		if !destinationBlockchainIDs.Contains(dest.BlockchainID) {
+		if !destinationIDs.Contains(blockchainID) {
 			return fmt.Errorf(
 				"configured source subnet %s has a supported destination blockchain ID %s that is not configured as a destination blockchain", //nolint:lll
 				s.SubnetID,
@@ -129,6 +149,28 @@ func (s *SourceBlockchain) Validate(destinationBlockchainIDs *set.Set[string]) e
 				)
 			}
 			dest.addresses = append(dest.addresses, address)
+		}
+
+		addresses := dest.addresses
+		if len(addresses) == 0 {
+			addresses = []common.Address{utils.ZeroAddress}
+		}
+		for _, address := range addresses {
+			key := destinationAddress{blockchainID: blockchainID, address: address}
+			if listed.Contains(key) {
+				if address == utils.ZeroAddress {
+					return fmt.Errorf(
+						"supported destination blockchain ID %s is listed more than once without addresses",
+						blockchainID,
+					)
+				}
+				return fmt.Errorf(
+					"supported destination blockchain ID %s lists address %s more than once",
+					blockchainID,
+					address,
+				)
+			}
+			listed.Add(key)
 		}
 	}
 

@@ -21,6 +21,7 @@ import (
 	"github.com/ava-labs/avalanchego/utils/set"
 	basecfg "github.com/ava-labs/icm-services/config"
 	"github.com/ava-labs/icm-services/peers"
+	"github.com/ava-labs/icm-services/utils"
 	"go.uber.org/zap"
 )
 
@@ -85,12 +86,17 @@ type Config struct {
 	trackedSubnets         set.Set[ids.ID]
 }
 
+// countSuppliedSubnets returns the number of distinct source subnets. They are counted by parsed
+// ID, so that a subnet written cb58-encoded for one source and hex-encoded for another counts
+// once. An ID that does not parse is not counted: validating its source blockchain reports it.
 func (c *Config) countSuppliedSubnets() int {
-	foundSubnets := make(map[string]struct{})
+	foundSubnets := set.Set[ids.ID]{}
 	for _, sourceBlockchain := range c.SourceBlockchains {
-		foundSubnets[sourceBlockchain.SubnetID] = struct{}{}
+		if subnetID, err := utils.HexOrCB58ToID(sourceBlockchain.SubnetID); err == nil {
+			foundSubnets.Add(subnetID)
+		}
 	}
-	return len(foundSubnets)
+	return foundSubnets.Len()
 }
 
 // Validates the configuration
@@ -124,14 +130,18 @@ func (c *Config) Validate() error {
 	blockchainIDToSubnetID := make(map[ids.ID]ids.ID)
 
 	// Validate the destination chains
+	// Uniqueness is checked on the parsed IDs, so that one chain cannot be configured twice by
+	// writing its ID cb58-encoded once and hex-encoded once.
 	destinationChains := set.NewSet[string](len(c.DestinationBlockchains))
+	destinationIDs := set.NewSet[ids.ID](len(c.DestinationBlockchains))
 	for _, s := range c.DestinationBlockchains {
 		if err := s.Validate(); err != nil {
 			return fmt.Errorf("failed to validate destination blockchain %s: %w", s.BlockchainID, err)
 		}
-		if destinationChains.Contains(s.BlockchainID) {
+		if destinationIDs.Contains(s.blockchainID) {
 			return errors.New("configured destination subnets must have unique chain IDs")
 		}
+		destinationIDs.Add(s.blockchainID)
 		destinationChains.Add(s.BlockchainID)
 		blockchainIDToSubnetID[s.blockchainID] = s.subnetID
 	}
@@ -142,9 +152,22 @@ func (c *Config) Validate() error {
 		if err := e.ValidateDelivery(); err != nil {
 			return fmt.Errorf("failed to validate external EVM destination: %w", err)
 		}
-		if e.DeliversMessages() {
-			destinationChains.Add(e.DestinationBlockchainID)
+		if !e.DeliversMessages() {
+			continue
 		}
+		// A chain is delivered to either as a destination blockchain or as an external EVM
+		// destination. Configured as both, the external entry would be ignored without an error.
+		destinationID, err := e.GetDestinationBlockchainID()
+		if err != nil {
+			return fmt.Errorf("failed to validate external EVM destination: %w", err)
+		}
+		if destinationIDs.Contains(destinationID) {
+			return fmt.Errorf(
+				"external EVM destination blockchain ID %s is also configured as a destination blockchain",
+				destinationID,
+			)
+		}
+		destinationChains.Add(e.DestinationBlockchainID)
 	}
 
 	// Validate the consensus updaters for ZKAdapters on destination chains. Each updater's
@@ -158,17 +181,17 @@ func (c *Config) Validate() error {
 	}
 
 	// Validate the source chains and store the source subnet and chain IDs for future use
-	sourceBlockchains := set.NewSet[string](len(c.SourceBlockchains))
+	sourceIDs := set.NewSet[ids.ID](len(c.SourceBlockchains))
 	for _, s := range c.SourceBlockchains {
 		// Validate configuration
 		if err := s.Validate(&destinationChains); err != nil {
 			return fmt.Errorf("failed to validate source blockchain %s: %w", s.BlockchainID, err)
 		}
 		// Verify uniqueness
-		if sourceBlockchains.Contains(s.BlockchainID) {
+		if sourceIDs.Contains(s.blockchainID) {
 			return errors.New("configured source subnets must have unique chain IDs")
 		}
-		sourceBlockchains.Add(s.BlockchainID)
+		sourceIDs.Add(s.blockchainID)
 		blockchainIDToSubnetID[s.blockchainID] = s.subnetID
 	}
 	c.blockchainIDToSubnetID = blockchainIDToSubnetID
