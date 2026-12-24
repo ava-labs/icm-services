@@ -62,6 +62,8 @@ func main() {
 		),
 	)
 
+	// logger.Fatal only logs at the fatal level. Unlike zap's Fatal it returns, so every use of
+	// it in this file is followed by os.Exit.
 	cfg, err := buildConfig()
 	if err != nil {
 		logger.Fatal("couldn't build config", zap.Error(err))
@@ -369,11 +371,17 @@ func createHealthTrackers(cfg *config.Config) map[ids.ID]*atomic.Bool {
 	return healthTrackers
 }
 
-// fetchNetworkID asks the info API for the network ID, sending the configured headers and query params.
+// fetchNetworkID asks the info API for the network ID, sending the configured headers and query
+// params. The query params may hold credentials and are part of the request URL, which a failed
+// request reports in its error, so they are redacted from returned errors.
 func fetchNetworkID(ctx context.Context, infoAPI *basecfg.APIConfig) (uint32, error) {
 	infoClient, err := clients.NewInfoAPI(infoAPI)
 	if err != nil {
-		return 0, fmt.Errorf("failed to create info API client: %w", err)
+		return 0, fmt.Errorf("failed to create info API client: %w", config.RedactURLError(err))
 	}
-	return infoClient.GetNetworkID(ctx)
+	networkID, err := infoClient.GetNetworkID(ctx)
+	if err != nil {
+		return 0, config.RedactURLError(err)
+	}
+	return networkID, nil
 }

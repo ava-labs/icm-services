@@ -44,3 +44,18 @@ func TestFetchNetworkIDSendsConfiguredHeadersAndQueryParams(t *testing.T) {
 	require.Equal(t, "secret", gotHeader)
 	require.Equal(t, "abc", gotQuery)
 }
+
+// The configured query params are part of the request URL, which a failed request reports in its
+// error. They may hold an API key, and the error is logged, so they must not be in it.
+func TestFetchNetworkIDRedactsQueryParams(t *testing.T) {
+	// Nothing listens once the server is closed, so the request fails.
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close()
+
+	_, err := fetchNetworkID(t.Context(), &basecfg.APIConfig{
+		BaseURL:     srv.URL,
+		QueryParams: map[string]string{"token": "query-secret"},
+	})
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "query-secret")
+}
