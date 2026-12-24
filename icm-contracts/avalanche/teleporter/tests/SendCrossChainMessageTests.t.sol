@@ -91,6 +91,17 @@ contract SendCrossChainMessageTest is TeleporterMessengerTest {
         teleporterMessenger.sendCrossChainMessage(messageInput);
     }
 
+    function testFeeTransferDoesNotIncreaseBalance() public {
+        uint256 feeAmount = 4567;
+
+        // The fee asset keeps the whole amount as a fee on transfer, so the Teleporter contract
+        // does not receive anything.
+        _mockFeeAsset.setFeeOnTransferSender(address(this), feeAmount);
+
+        vm.expectRevert("SafeERC20TransferFrom: balance not increased");
+        _sendTestMessageWithFee(DEFAULT_DESTINATION_BLOCKCHAIN_ID, feeAmount);
+    }
+
     function testInvalidFeeAssetFailure() public {
         address invalidFeeAsset = address(0);
         uint256 feeAmount = 4567;
