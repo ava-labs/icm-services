@@ -6,7 +6,6 @@ package teleporterv2
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/logging"
@@ -79,68 +78,26 @@ func (m *handlerBase) ShouldSendMessage() (bool, error) {
 	return true, nil
 }
 
-// relay runs the send/skip decision and the surrounding metrics and logging that are common to
-// both verification paths, delegating the signing and delivery of the message to [deliver].
-// It does not retry on failure or checkpoint the height. Returns the transaction hash if the
-// message is successfully relayed, or the zero hash if it should not be sent or [deliver] found
-// nothing left to send.
+// relay runs the relay flow shared with the other Warp message protocols over this message's
+// send/skip decision, delegating the signing and delivery of the message to [deliver]. Returns
+// the transaction hash if the message is successfully relayed, or the zero hash if it should not
+// be sent or [deliver] found nothing left to send.
 func (m *handlerBase) relay(deliver func(ctx context.Context) (common.Hash, error)) (common.Hash, error) {
-	m.logger.Info("Relaying message")
-	shouldSend, err := m.ShouldSendMessage()
-	if err != nil {
-		m.metrics.IncFailedRelayMessageCount("failed to check if message should be sent")
-		return common.Hash{}, fmt.Errorf("failed to check if message should be sent: %w", err)
-	}
-	if !shouldSend {
-		m.logger.Info("Message should not be sent")
-		return common.Hash{}, nil
-	}
-
 	// The delivery is simulated on this context once the message is signed, so the deadline leaves
 	// time for that on top of the signing.
-	ctx, cancel := context.WithTimeout(context.Background(), utils.DefaultSignAndSimulateTimeout)
-	defer cancel()
-
-	txHash, err := deliver(ctx)
-	if err != nil {
-		return common.Hash{}, err
-	}
-	if txHash == (common.Hash{}) {
-		// Nothing was sent: the message turned out to be delivered already while sending it.
-		return common.Hash{}, nil
-	}
-	m.logger.Info(
-		"Finished relaying message to destination chain",
-		zap.Stringer("txID", txHash),
-	)
-	m.metrics.IncSuccessfulRelayMessageCount()
-	return txHash, nil
+	return m.warpRelay().Run(utils.DefaultSignAndSimulateTimeout, m.ShouldSendMessage, deliver)
 }
 
-// signMessage aggregates a signature over the message from the [signingSubnetID] validator set at
-// [pChainHeight], recording the request count and latency metrics.
-func (m *handlerBase) signMessage(
-	ctx context.Context,
-	signingSubnetID ids.ID,
-	pChainHeight uint64,
-) (*warp.Message, error) {
-	startCreateSignedMessageTime := time.Now()
-	signedMessage, err := m.signatureAggregator.CreateSignedMessage(
-		ctx,
-		m.logger,
-		m.unsignedMessage,
-		nil,
-		signingSubnetID,
-		m.quorumNumerator,
-		pChainHeight,
-	)
-	m.metrics.IncFetchSignatureAppRequestCount()
-	if err != nil {
-		m.metrics.IncFailedRelayMessageCount("failed to create signed warp message via AppRequest network")
-		return nil, fmt.Errorf("failed to create signed warp message via AppRequest network: %w", err)
+// warpRelay signs the message and records the outcome of relaying it.
+func (m *handlerBase) warpRelay() *messages.WarpRelay {
+	return &messages.WarpRelay{
+		Logger:              m.logger,
+		Metrics:             m.metrics,
+		SignatureAggregator: m.signatureAggregator,
+		DestinationClient:   m.destinationClient,
+		UnsignedMessage:     m.unsignedMessage,
+		QuorumNumerator:     m.quorumNumerator,
 	}
-	m.metrics.SetCreateSignedMessageLatencyMS(float64(time.Since(startCreateSignedMessageTime).Milliseconds()))
-	return signedMessage, nil
 }
 
 // sender delivers the message to the destination TeleporterMessengerV2.
