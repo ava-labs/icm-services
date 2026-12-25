@@ -4,7 +4,7 @@ Many applications on external EVM chains will want to authenticate messages orig
 
 Rather than storing validator sets on-chain, the registry keeps a single Merkle root commitment per Avalanche blockchain ID. The validator sets themselves live off-chain, and the signers for any given message are supplied in calldata together with a Merkle multi-proof binding them to the stored root. This keeps both storage and update costs constant in the size of the validator set.
 
-`ZKValidatorSetRegistry` implements the same `IMerkleValidatorSetRegistry` interface, but authorizes commitment updates with a zero-knowledge proof of P-chain state rather than with a BLS-signed ICM message.
+`ZKValidatorSetRegistry` implements the same `IMerkleValidatorSetRegistry` interface, but authorizes commitment updates with a zero-knowledge proof of P-chain state rather than with a BLS-signed ICM message. Both contracts inherit their commitment storage and registration rules from the abstract `ValidatorSetRegistry`, and differ only in how an attestation is checked against a stored commitment.
 
 ## Validator set commitments
 
