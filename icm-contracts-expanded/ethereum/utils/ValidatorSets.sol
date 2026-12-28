@@ -359,7 +359,11 @@ library ValidatorSets {
     {
         /* solhint-disable var-name-mixedcase */
 
+        require(
+            obj.signers.length <= type(uint32).max, "packValidatorSetMerkleAttestation: signers length exceeds uint32"
+        );
         bytes memory signers_bytes;
+        require(obj.proof.length <= type(uint32).max, "packValidatorSetMerkleAttestation: proof length exceeds uint32");
         bytes memory proof_bytes;
         {
             uint256 signers_0_count = obj.signers.length;

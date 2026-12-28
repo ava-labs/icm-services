@@ -207,6 +207,7 @@ struct Sizes {
 function packSizes(Sizes memory obj) pure returns (bytes memory) {
     /* solhint-disable var-name-mixedcase */
 
+    require(obj.capped.length <= type(uint8).max, "packSizes: capped length exceeds uint8");
     require(obj.pair.length == (2), "packSizes: invalid pair length");
     bytes memory pair_bytes;
     require(obj.hash.length == (Lengths.HASH_LENGTH), "packSizes: invalid hash length");

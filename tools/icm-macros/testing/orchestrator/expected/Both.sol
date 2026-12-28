@@ -39,6 +39,7 @@ library Messages {
     }
 
     function encodeHeader(Header memory obj) internal pure returns (bytes memory) {
+        require(obj.payload.length <= type(uint8).max, "encodeHeader: payload length exceeds uint8");
         return abi.encodePacked(
             abi.encodePacked(obj.height),
             packKind(obj.kind),
