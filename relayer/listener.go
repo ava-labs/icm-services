@@ -93,10 +93,7 @@ func newListener(
 	messageCoordinator *MessageCoordinator,
 	maxConcurrentMsg uint64,
 ) (*Listener, error) {
-	blockchainID, err := ids.FromString(sourceBlockchain.BlockchainID)
-	if err != nil {
-		return nil, fmt.Errorf("invalid blockchainID provided to subscriber: %w", err)
-	}
+	blockchainID := sourceBlockchain.GetBlockchainID()
 
 	// The message protocol decides which source chain logs carry its messages, so the filter the
 	// subscriber uses comes from the protocol's message handler factory.
