@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -20,13 +21,18 @@ import (
 	"github.com/ava-labs/icm-services/icm-contracts/tests/network"
 	"github.com/ava-labs/icm-services/icm-contracts/tests/utils"
 	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/ginkgo/v2/types"
 	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
 )
 
 const (
-	warpGenesisTemplateFile   = "./tests/utils/warp-genesis-template.json"
-	servicesLabel             = "ICMServices"
+	warpGenesisTemplateFile = "./tests/utils/warp-genesis-template.json"
+	servicesLabel           = "ICMServices"
+	// CI runs this suite as two jobs, one per label below. ethereumLabel marks the specs that
+	// use the local Ethereum network, which needs geth; avalancheLabel marks all the others.
+	avalancheLabel            = "Avalanche"
+	ethereumLabel             = "Ethereum"
 	minimumL1ValidatorBalance = 2048 * units.NanoAvax
 	defaultBalance            = 100 * units.Avax
 )
@@ -180,10 +186,6 @@ var _ = ginkgo.BeforeSuite(func(ctx context.Context) {
 	err := localNetworkInstance.Restart(networkRestartCtx)
 	Expect(err).Should(BeNil())
 
-	// Start local Ethereum network for subset updater test
-	localEthereumNetworkInstance = network.StartLocalEthereumNetwork(networkStartCtx)
-	log.Info("Started local Ethereum network", zap.Any("chainID", localEthereumNetworkInstance.ChainID))
-
 	log.Info("Set up ginkgo before suite")
 
 	ginkgo.AddReportEntry(
@@ -191,6 +193,32 @@ var _ = ginkgo.BeforeSuite(func(ctx context.Context) {
 		localNetworkInstance.Dir(),
 		ginkgo.ReportEntryVisibilityFailureOrVerbose,
 	)
+})
+
+// ethereumNetwork returns the local Ethereum network, starting it on first use. A run that
+// selects no Ethereum spec therefore never starts it and does not need geth.
+func ethereumNetwork(ctx context.Context) *network.LocalEthereumNetwork {
+	if localEthereumNetworkInstance == nil {
+		localEthereumNetworkInstance = network.StartLocalEthereumNetwork(ctx)
+		log.Info("Started local Ethereum network", zap.Any("chainID", localEthereumNetworkInstance.ChainID))
+	}
+	return localEthereumNetworkInstance
+}
+
+// Each CI job selects specs by one of the two labels, so a spec with neither would never run
+// there. This fails the suite, in either job, when such a spec exists.
+var _ = ginkgo.ReportAfterSuite("Every spec belongs to one CI job", func(report ginkgo.Report) {
+	for _, spec := range report.SpecReports {
+		if spec.LeafNodeType != types.NodeTypeIt {
+			continue
+		}
+		labels := spec.Labels()
+		Expect(slices.Contains(labels, avalancheLabel) != slices.Contains(labels, ethereumLabel)).Should(
+			BeTrue(),
+			"spec %q must have exactly one of the labels %q and %q",
+			spec.LeafNodeText, avalancheLabel, ethereumLabel,
+		)
+	}
 })
 
 func cleanup() {
@@ -208,59 +236,59 @@ var _ = ginkgo.AfterSuite(cleanup)
 
 var _ = ginkgo.Describe("[ICM Relayer & Signature Aggregator Integration Tests", func() {
 	ginkgo.It("Basic Relay",
-		ginkgo.Label(servicesLabel),
+		ginkgo.Label(servicesLabel, avalancheLabel),
 		func(ctx context.Context) {
 			servicesFlows.BasicRelay(ctx, log, localNetworkInstance, teleporterInfo)
 		})
 	ginkgo.It("Manually Provided Message",
-		ginkgo.Label(servicesLabel),
+		ginkgo.Label(servicesLabel, avalancheLabel),
 		func(ctx context.Context) {
 			servicesFlows.ManualMessage(ctx, log, localNetworkInstance, teleporterInfo)
 		})
 	ginkgo.It("Shared Database",
-		ginkgo.Label(servicesLabel),
+		ginkgo.Label(servicesLabel, avalancheLabel),
 		func(ctx context.Context) {
 			servicesFlows.SharedDatabaseAccess(ctx, log, localNetworkInstance, teleporterInfo)
 		})
 	ginkgo.It("Allowed Addresses",
-		ginkgo.Label(servicesLabel),
+		ginkgo.Label(servicesLabel, avalancheLabel),
 		func(ctx context.Context) {
 			servicesFlows.AllowedAddresses(ctx, log, localNetworkInstance, teleporterInfo)
 		})
 	ginkgo.It("Batch Message",
-		ginkgo.Label(servicesLabel),
+		ginkgo.Label(servicesLabel, avalancheLabel),
 		func(ctx context.Context) {
 			servicesFlows.BatchRelay(ctx, log, localNetworkInstance, teleporterInfo)
 		})
 	ginkgo.It("Relay Message API",
-		ginkgo.Label(servicesLabel),
+		ginkgo.Label(servicesLabel, avalancheLabel),
 		func(ctx context.Context) {
 			servicesFlows.RelayMessageAPI(ctx, log, localNetworkInstance, teleporterInfo)
 		})
 	ginkgo.It("Signature Aggregator",
-		ginkgo.Label(servicesLabel),
+		ginkgo.Label(servicesLabel, avalancheLabel),
 		func(ctx context.Context) {
 			servicesFlows.SignatureAggregatorAPI(ctx, log, localNetworkInstance, teleporterInfo)
 		})
 	ginkgo.It("Signature Aggregator Epoch Validators",
-		ginkgo.Label(servicesLabel),
+		ginkgo.Label(servicesLabel, avalancheLabel),
 		func(ctx context.Context) {
 			servicesFlows.SignatureAggregatorEpochAPI(ctx, log, localNetworkInstance, teleporterInfo)
 		})
 	ginkgo.It("MerkleUpdater",
-		ginkgo.Label(servicesLabel),
+		ginkgo.Label(servicesLabel, ethereumLabel),
 		func(ctx context.Context) {
-			servicesFlows.MerkleUpdater(ctx, log, localNetworkInstance, localEthereumNetworkInstance, teleporterInfo)
+			servicesFlows.MerkleUpdater(ctx, log, localNetworkInstance, ethereumNetwork(ctx), teleporterInfo)
 		})
 	ginkgo.It("MerkleMessageRelay",
-		ginkgo.Label(servicesLabel),
+		ginkgo.Label(servicesLabel, ethereumLabel),
 		func(ctx context.Context) {
-			servicesFlows.MerkleMessageRelay(ctx, log, localNetworkInstance, localEthereumNetworkInstance, teleporterInfo)
+			servicesFlows.MerkleMessageRelay(ctx, log, localNetworkInstance, ethereumNetwork(ctx), teleporterInfo)
 		})
 	ginkgo.It("ZKMessageRelay",
-		ginkgo.Label(servicesLabel),
+		ginkgo.Label(servicesLabel, ethereumLabel),
 		func(ctx context.Context) {
-			servicesFlows.ZKMessageRelay(ctx, log, localNetworkInstance, localEthereumNetworkInstance, teleporterInfo)
+			servicesFlows.ZKMessageRelay(ctx, log, localNetworkInstance, ethereumNetwork(ctx), teleporterInfo)
 		})
 	// ValidatorsOnlyNetwork runs last: it puts a subnet in validator-only mode, so any following
 	// test that dials all L1s (e.g. GetL1Infos) would fail until nodes are restarted with the
@@ -268,7 +296,7 @@ var _ = ginkgo.Describe("[ICM Relayer & Signature Aggregator Integration Tests",
 	// the rest of the suite—less code to depend on and a shorter total run than cycling nodes
 	// back for more tests.
 	ginkgo.It("Validators Only Network",
-		ginkgo.Label(servicesLabel),
+		ginkgo.Label(servicesLabel, avalancheLabel),
 		func(ctx context.Context) {
 			servicesFlows.ValidatorsOnlyNetwork(ctx, log, localNetworkInstance, teleporterInfo)
 		})
