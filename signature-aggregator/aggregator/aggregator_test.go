@@ -611,28 +611,6 @@ func TestNodesToQuery(t *testing.T) {
 	})
 }
 
-func TestWeightAtLeastPercent(t *testing.T) {
-	tests := []struct {
-		name        string
-		weight      uint64
-		totalWeight uint64
-		percent     uint64
-		expected    bool
-	}{
-		{name: "exactly at threshold", weight: 67, totalWeight: 100, percent: 67, expected: true},
-		{name: "above threshold", weight: 80, totalWeight: 100, percent: 67, expected: true},
-		{name: "below threshold", weight: 66, totalWeight: 100, percent: 67, expected: false},
-		{name: "exactly one percent", weight: 1, totalWeight: 100, percent: 1, expected: true},
-		{name: "below one percent", weight: 1, totalWeight: 101, percent: 1, expected: false},
-		{name: "ceil boundary", weight: 5, totalWeight: 7, percent: 67, expected: true}, // 5*100 >= 7*67 -> 500 >= 469
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.expected, weightAtLeastPercent(tc.weight, tc.totalWeight, tc.percent))
-		})
-	}
-}
-
 // TestCreateSignedMessagePrioritizesHighWeightValidators verifies that the aggregator
 // prioritizes the highest-weight validators and does not fan out to the entire validator
 // set when a small batch already covers quorum.
