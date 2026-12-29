@@ -4,12 +4,14 @@
 package evm
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ava-labs/libevm/crypto"
 	"github.com/stretchr/testify/assert"
@@ -79,4 +81,50 @@ func TestDialKeyedTransactorRedactsEndpoint(t *testing.T) {
 	require.ErrorContains(t, err, "failed to get chain ID")
 	require.NotContains(t, err.Error(), "path-secret")
 	require.NotContains(t, err.Error(), "query-secret")
+}
+
+// An endpoint that accepts the connection but never answers must fail the call once the setup
+// bound passes, even though the caller's context has no deadline of its own.
+func TestDialKeyedTransactorBoundsSetup(t *testing.T) {
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	keyHex := hex.EncodeToString(crypto.FromECDSA(key))
+
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		// Hold the request open until the client gives up or the test ends.
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	// Registered after the server's own cleanup would be, so that it runs first and no handler
+	// is left blocking the server's shutdown.
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+
+	const setupTimeout = 100 * time.Millisecond
+	start := time.Now()
+	_, _, err = dialKeyedTransactor(context.Background(), srv.URL, keyHex, setupTimeout)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, "failed to get chain ID")
+	require.Less(t, time.Since(start), 10*setupTimeout)
+}
+
+// The bound applies to the setup calls only: the returned client keeps working after it passes.
+func TestDialKeyedTransactorClientOutlivesSetupBound(t *testing.T) {
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	keyHex := hex.EncodeToString(crypto.FromECDSA(key))
+	srv, _ := newChainIDServer(t, "0x2a")
+
+	const setupTimeout = 100 * time.Millisecond
+	client, _, err := dialKeyedTransactor(context.Background(), srv.URL, keyHex, setupTimeout)
+	require.NoError(t, err)
+	defer client.Close()
+
+	time.Sleep(2 * setupTimeout)
+	chainID, err := client.ChainID(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, int64(42), chainID.Int64())
 }
