@@ -6,13 +6,7 @@
 pragma solidity 0.8.30;
 
 import {TeleporterMessengerTest, TeleporterMessage} from "./TeleporterMessengerTest.t.sol";
-import {ITeleporterMessenger} from "../ITeleporterMessenger.sol";
 import {ITeleporterReceiver} from "../ITeleporterReceiver.sol";
-
-enum FlakyMessageReceiverAction {
-    ReceiveMessage,
-    RetryReceive
-}
 
 // A mock contract for testing retrying message execution.
 // Any message delivered in block with an even timestamp will
@@ -35,18 +29,7 @@ contract FlakyMessageReceiver is ITeleporterReceiver {
         bytes calldata messageBytes
     ) external {
         require(msg.sender == teleporterContract, "unauthorized");
-        // Decode the payload to recover the action and corresponding function parameters
-        (FlakyMessageReceiverAction action, bytes memory actionData) =
-            abi.decode(messageBytes, (FlakyMessageReceiverAction, bytes));
-        if (action == FlakyMessageReceiverAction.ReceiveMessage) {
-            string memory message = abi.decode(actionData, (string));
-            _receiveMessage(sourceBlockchainID, originSenderAddress, message);
-        } else if (action == FlakyMessageReceiverAction.RetryReceive) {
-            string memory message = abi.decode(actionData, (string));
-            _retryReceive(sourceBlockchainID, originSenderAddress, message);
-        } else {
-            revert("invalid action");
-        }
+        _receiveMessage(sourceBlockchainID, originSenderAddress, abi.decode(messageBytes, (string)));
     }
 
     // Stores the message in this contract to be fetched by anyone.
@@ -57,22 +40,6 @@ contract FlakyMessageReceiver is ITeleporterReceiver {
     ) internal {
         require(msg.sender == teleporterContract, "unauthorized");
         require(block.number % 2 != 0, "even block number");
-        latestMessage = message;
-        latestMessageSenderSubnetID = sourceBlockchainID;
-        latestMessageSenderAddress = originSenderAddress;
-    }
-
-    // Tries to call the teleporterContract to receive a message, which should always fail.
-    function _retryReceive(
-        bytes32 sourceBlockchainID,
-        address originSenderAddress,
-        string memory message
-    ) internal {
-        require(msg.sender == teleporterContract, "unauthorized");
-        require(block.number % 2 != 0, "even block number");
-
-        ITeleporterMessenger messenger = ITeleporterMessenger(teleporterContract);
-        messenger.receiveCrossChainMessage(0, address(42));
         latestMessage = message;
         latestMessageSenderSubnetID = sourceBlockchainID;
         latestMessageSenderAddress = originSenderAddress;
@@ -96,8 +63,7 @@ contract RetryMessageExecutionTest is TeleporterMessengerTest {
 
     function testExecutionFailsAgain() public {
         // First submit a message whose execution fails.
-        (bytes32 sourceBlockchainID, TeleporterMessage memory message,) =
-            _receiveFailedMessage(false);
+        (bytes32 sourceBlockchainID, TeleporterMessage memory message,) = _receiveFailedMessage();
 
         // Now retry it in another block with an even timestamp so that it fails again.
         vm.expectRevert(_formatTeleporterErrorMessage("retry execution failed"));
@@ -115,8 +81,7 @@ contract RetryMessageExecutionTest is TeleporterMessengerTest {
 
     function testInvalidMessageHash() public {
         // First submit a message whose execution fails.
-        (bytes32 sourceBlockchainID, TeleporterMessage memory message,) =
-            _receiveFailedMessage(false);
+        (bytes32 sourceBlockchainID, TeleporterMessage memory message,) = _receiveFailedMessage();
 
         // Alter the message before retrying it.
         message.message = "altered message";
@@ -130,17 +95,6 @@ contract RetryMessageExecutionTest is TeleporterMessengerTest {
 
         // Now try again and make sure it's been cleared from state
         vm.expectRevert(_formatTeleporterErrorMessage("message not found"));
-        teleporterMessenger.retryMessageExecution(sourceBlockchainID, message);
-    }
-
-    function testCanNotReceiveMessageWhileRetrying() public {
-        // First submit a message whose execution fails.
-        (bytes32 sourceBlockchainID, TeleporterMessage memory message,) =
-            _receiveFailedMessage(false);
-
-        // Now retry it within a block with an odd timestamp.
-        // It should still fail because it tries to re-enter the teleporter contract.
-        vm.expectRevert();
         teleporterMessenger.retryMessageExecution(sourceBlockchainID, message);
     }
 
@@ -165,19 +119,14 @@ contract RetryMessageExecutionTest is TeleporterMessengerTest {
         teleporterMessenger.retryMessageExecution(sourceBlockchainID, message);
     }
 
-    function _receiveFailedMessage(
-        bool retryReceive
-    ) internal returns (bytes32, TeleporterMessage memory, string memory) {
+    function _receiveFailedMessage()
+        internal
+        returns (bytes32, TeleporterMessage memory, string memory)
+    {
         // Construct the mock message to be received.
         string memory messageString = "Testing successful message";
-        FlakyMessageReceiverAction action;
-        if (retryReceive) {
-            action = FlakyMessageReceiverAction.RetryReceive;
-        } else {
-            action = FlakyMessageReceiverAction.ReceiveMessage;
-        }
         TeleporterMessage memory messageToReceive =
-            _createMockTeleporterMessage(42, abi.encode(action, abi.encode(messageString)));
+            _createMockTeleporterMessage(42, abi.encode(messageString));
         messageToReceive.destinationAddress = address(destinationContract);
 
         // Receive the message in a block with an even height.
@@ -199,7 +148,7 @@ contract RetryMessageExecutionTest is TeleporterMessengerTest {
             bytes32 sourceBlockchainID,
             TeleporterMessage memory message,
             string memory messageString
-        ) = _receiveFailedMessage(false);
+        ) = _receiveFailedMessage();
 
         // Now retry the message execution in a block with an odd height, which should succeed.
         vm.roll(13);

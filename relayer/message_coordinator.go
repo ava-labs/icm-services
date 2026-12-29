@@ -114,7 +114,8 @@ func (mc *MessageCoordinator) getAppRelayerMessageHandler(
 }
 
 // Fetches the application relayer registered for the message's routing information.
-// Checks for the following registered keys. At most one of these keys should be registered.
+// Checks for the following registered keys, in this order. At most one of these keys should be
+// registered.
 // 1. An exact match on sourceBlockchainID, destinationBlockchainID, originSenderAddress, and destinationAddress
 // 2. A match on sourceBlockchainID and destinationBlockchainID, with a specific originSenderAddress and
 // any destinationAddress
@@ -129,55 +130,24 @@ func (mc *MessageCoordinator) getApplicationRelayer(
 	destinationBlockchainID ids.ID,
 	destinationAddress common.Address,
 ) *ApplicationRelayer {
-	// Check for an exact match
-	applicationRelayerID := database.CalculateRelayerID(
-		protocolAddress,
-		sourceBlockchainID,
-		destinationBlockchainID,
-		originSenderAddress,
-		destinationAddress,
-	)
-	if applicationRelayer, ok := mc.applicationRelayers[applicationRelayerID]; ok {
-		return applicationRelayer
+	// The origin sender and destination address pairs of the keys above.
+	candidates := [][2]common.Address{
+		{originSenderAddress, destinationAddress},
+		{originSenderAddress, database.AllAllowedAddress},
+		{database.AllAllowedAddress, destinationAddress},
+		{database.AllAllowedAddress, database.AllAllowedAddress},
 	}
-
-	// Check for a match on sourceBlockchainID and destinationBlockchainID, with a specific
-	// originSenderAddress and any destinationAddress.
-	applicationRelayerID = database.CalculateRelayerID(
-		protocolAddress,
-		sourceBlockchainID,
-		destinationBlockchainID,
-		originSenderAddress,
-		database.AllAllowedAddress,
-	)
-	if applicationRelayer, ok := mc.applicationRelayers[applicationRelayerID]; ok {
-		return applicationRelayer
-	}
-
-	// Check for a match on sourceBlockchainID and destinationBlockchainID, with any originSenderAddress
-	// and a specific destinationAddress.
-	applicationRelayerID = database.CalculateRelayerID(
-		protocolAddress,
-		sourceBlockchainID,
-		destinationBlockchainID,
-		database.AllAllowedAddress,
-		destinationAddress,
-	)
-	if applicationRelayer, ok := mc.applicationRelayers[applicationRelayerID]; ok {
-		return applicationRelayer
-	}
-
-	// Check for a match on sourceBlockchainID and destinationBlockchainID, with any originSenderAddress
-	// and any destinationAddress.
-	applicationRelayerID = database.CalculateRelayerID(
-		protocolAddress,
-		sourceBlockchainID,
-		destinationBlockchainID,
-		database.AllAllowedAddress,
-		database.AllAllowedAddress,
-	)
-	if applicationRelayer, ok := mc.applicationRelayers[applicationRelayerID]; ok {
-		return applicationRelayer
+	for _, candidate := range candidates {
+		applicationRelayerID := database.CalculateRelayerID(
+			protocolAddress,
+			sourceBlockchainID,
+			destinationBlockchainID,
+			candidate[0],
+			candidate[1],
+		)
+		if applicationRelayer, ok := mc.applicationRelayers[applicationRelayerID]; ok {
+			return applicationRelayer
+		}
 	}
 	mc.logger.Debug(
 		"Application relayer not found. Skipping message relay.",

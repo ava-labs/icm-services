@@ -8,16 +8,12 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"time"
 
-	"github.com/ava-labs/avalanchego/api/info"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/plugin/evm"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
 	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/logging"
-	merklevalidatorsetregistry "github.com/ava-labs/icm-services/abi-bindings/go/MerkleValidatorSetRegistry"
-	zkadapter "github.com/ava-labs/icm-services/abi-bindings/go/verifiers/ethereum/ZKAdapter"
 	basecfg "github.com/ava-labs/icm-services/config"
 	metricsServer "github.com/ava-labs/icm-services/metrics"
 	"github.com/ava-labs/icm-services/peers"
@@ -27,16 +23,11 @@ import (
 	"github.com/ava-labs/icm-services/relayer/checkpoint"
 	"github.com/ava-labs/icm-services/relayer/config"
 	"github.com/ava-labs/icm-services/relayer/database"
-	"github.com/ava-labs/icm-services/relayer/messages"
 	"github.com/ava-labs/icm-services/relayer/validatorupdater"
 	"github.com/ava-labs/icm-services/signature-aggregator/aggregator"
 	sigAggMetrics "github.com/ava-labs/icm-services/signature-aggregator/metrics"
 	"github.com/ava-labs/icm-services/utils"
 	"github.com/ava-labs/icm-services/vms"
-	"github.com/ava-labs/libevm/accounts/abi/bind"
-	"github.com/ava-labs/libevm/common"
-	"github.com/ava-labs/libevm/crypto"
-	"github.com/ava-labs/libevm/ethclient"
 	"go.uber.org/atomic"
 	"go.uber.org/zap"
 	"golang.org/x/sync/errgroup"
@@ -128,7 +119,7 @@ func main() {
 
 	// Initialize all source clients
 	logger.Info("Initializing source clients")
-	sourceClients, err := createSourceClients(ctx, logger, cfg)
+	sourceClients, err := relayer.CreateSourceClients(ctx, logger, cfg)
 	if err != nil {
 		logger.Fatal("Failed to create source clients", zap.Error(err))
 		os.Exit(1)
@@ -211,8 +202,12 @@ func main() {
 
 	relayerHealth := createHealthTrackers(cfg)
 
-	messageHandlerFactories, err := createMessageHandlerFactories(
+	// Shared by the message handlers, the signature aggregator and the validator set updaters.
+	pChainClient := clients.NewCanonicalValidatorClient(cfg.PChainAPI)
+
+	messageHandlerFactories, err := relayer.CreateMessageHandlerFactories(
 		cfg,
+		pChainClient,
 		sourceClients,
 	)
 	if err != nil {
@@ -227,7 +222,7 @@ func main() {
 		sigAggMetrics.NewSignatureAggregatorMetrics(
 			relayerMetricsRegistry,
 		),
-		clients.NewCanonicalValidatorClient(cfg.PChainAPI),
+		pChainClient,
 		2*utils.DefaultAppRequestTimeout,
 	)
 	if err != nil {
@@ -235,22 +230,38 @@ func main() {
 		os.Exit(1)
 	}
 
+	// The network ID is only needed by the validator set updaters. It is fetched here, before
+	// anything starts relaying, so that a failure ends startup like every other one does.
+	merkleDeps := validatorupdater.MerkleSetUpdaterDeps{
+		PChainClient:        pChainClient,
+		SignatureAggregator: signatureAggregator,
+	}
+	if len(cfg.ExternalEVMDestinations) > 0 {
+		merkleDeps.NetworkID, err = fetchNetworkID(ctx, cfg.InfoAPI)
+		if err != nil {
+			logger.Fatal("Failed to get network ID", zap.Error(err))
+			os.Exit(1)
+		}
+	}
+
 	// Limits the global number of messages that can be processed concurrently by the application
 	// to avoid trying to issue too many requests at once.
 	processMessageSemaphore := make(chan struct{}, cfg.MaxConcurrentMessages)
 
-	applicationRelayers, minHeights, err := createApplicationRelayers(
+	applicationRelayers, minHeights, err := relayer.CreateApplicationRelayers(
 		ctx,
-		logger,
-		relayer.NewApplicationRelayerMetrics(relayerMetricsRegistry),
-		checkpoint.NewCheckpointManagerMetrics(relayerMetricsRegistry),
-		db,
-		ticker,
-		cfg,
-		sourceClients,
-		destinationClients,
-		signatureAggregator,
-		processMessageSemaphore,
+		relayer.ApplicationRelayerDeps{
+			Logger:                  logger,
+			Metrics:                 relayer.NewApplicationRelayerMetrics(relayerMetricsRegistry),
+			CheckpointMetrics:       checkpoint.NewCheckpointManagerMetrics(relayerMetricsRegistry),
+			DB:                      db,
+			Ticker:                  ticker,
+			Config:                  cfg,
+			SourceClients:           sourceClients,
+			DestinationClients:      destinationClients,
+			SignatureAggregator:     signatureAggregator,
+			ProcessMessageSemaphore: processMessageSemaphore,
+		},
 	)
 	if err != nil {
 		logger.Fatal("Failed to create application relayers", zap.Error(err))
@@ -305,14 +316,22 @@ func main() {
 	// Start validator set updaters for configured external EVM destinations
 	for _, extDest := range cfg.ExternalEVMDestinations {
 		errGroup.Go(func() error {
-			return startMerkleSetUpdater(ctx, logger, extDest, signatureAggregator, cfg)
+			updater, err := validatorupdater.NewMerkleSetUpdaterForDestination(ctx, logger, merkleDeps, extDest)
+			if err != nil {
+				return err
+			}
+			return updater.Start(ctx)
 		})
 	}
 
 	// Start consensus updaters for configured ZK adapters
 	for _, zkCfg := range cfg.ZKConsensusUpdaters {
 		errGroup.Go(func() error {
-			return startZKConsensusUpdater(ctx, logger, zkCfg)
+			updater, err := validatorupdater.NewConsensusUpdaterForConfig(ctx, logger, zkCfg)
+			if err != nil {
+				return err
+			}
+			return updater.Start(ctx)
 		})
 	}
 
@@ -342,217 +361,6 @@ func buildConfig() (*config.Config, error) {
 	return &cfg, nil
 }
 
-func createMessageHandlerFactories(
-	globalConfig *config.Config,
-	sourceClients map[ids.ID]*ethclient.Client,
-) (map[ids.ID]map[common.Address]messages.MessageHandlerFactory, error) {
-	// Shared P-Chain client used by message handlers that need to fetch validator sets
-	// (e.g. the TeleporterV2 Merkle verification path).
-	pChainClient := clients.NewCanonicalValidatorClient(globalConfig.PChainAPI)
-
-	messageHandlerFactories := make(map[ids.ID]map[common.Address]messages.MessageHandlerFactory)
-	for _, sourceBlockchain := range globalConfig.SourceBlockchains {
-		messageHandlerFactoriesForSource := make(map[common.Address]messages.MessageHandlerFactory)
-		// Create message handler factories for each supported message protocol
-		for addressStr, cfg := range sourceBlockchain.MessageContracts {
-			address := common.HexToAddress(addressStr)
-			m, err := relayer.NewMessageHandlerFactory(
-				address,
-				cfg,
-				pChainClient,
-				sourceBlockchain.GetSubnetID(),
-				sourceClients[sourceBlockchain.GetBlockchainID()],
-			)
-			if err != nil {
-				return nil, fmt.Errorf("failed to create message handler factory: %w", err)
-			}
-			messageHandlerFactoriesForSource[address] = m
-		}
-		messageHandlerFactories[sourceBlockchain.GetBlockchainID()] = messageHandlerFactoriesForSource
-	}
-	return messageHandlerFactories, nil
-}
-
-func createSourceClients(
-	ctx context.Context,
-	logger logging.Logger,
-	cfg *config.Config,
-) (map[ids.ID]*ethclient.Client, error) {
-	var err error
-	clients := make(map[ids.ID]*ethclient.Client)
-
-	for _, sourceBlockchain := range cfg.SourceBlockchains {
-		clients[sourceBlockchain.GetBlockchainID()], err = utils.NewEthClientWithConfig(
-			ctx,
-			sourceBlockchain.RPCEndpoint.BaseURL,
-			sourceBlockchain.RPCEndpoint.HTTPHeaders,
-			sourceBlockchain.RPCEndpoint.QueryParams,
-		)
-		if err != nil {
-			logger.Error(
-				"Failed to connect to node via RPC",
-				zap.String("blockchainID", sourceBlockchain.BlockchainID),
-				zap.Error(err),
-			)
-			return nil, err
-		}
-	}
-	return clients, nil
-}
-
-// Returns a map of application relayers, as well as a map of source blockchain IDs to starting heights.
-func createApplicationRelayers(
-	ctx context.Context,
-	logger logging.Logger,
-	relayerMetrics *relayer.ApplicationRelayerMetrics,
-	checkpointMetrics *checkpoint.CheckpointManagerMetrics,
-	db database.RelayerDatabase,
-	ticker *utils.Ticker,
-	cfg *config.Config,
-	sourceClients map[ids.ID]*ethclient.Client,
-	destinationClients map[ids.ID]vms.DestinationClient,
-	signatureAggregator *aggregator.SignatureAggregator,
-	processMessagesSemaphore chan struct{},
-) (map[common.Hash]*relayer.ApplicationRelayer, map[ids.ID]uint64, error) {
-	applicationRelayers := make(map[common.Hash]*relayer.ApplicationRelayer)
-	minHeights := make(map[ids.ID]uint64)
-	for _, sourceBlockchain := range cfg.SourceBlockchains {
-		// Shadow the logger rather than reassign it, so that each source chain's logs carry
-		// only its own ID and not those of the chains processed before it.
-		logger := logger.With(
-			zap.Stringer("sourceBlockchainID", sourceBlockchain.GetBlockchainID()),
-		)
-		currentHeight, err := sourceClients[sourceBlockchain.GetBlockchainID()].BlockNumber(ctx)
-		if err != nil {
-			logger.Error("Failed to get current block height", zap.Error(err))
-			return nil, nil, err
-		}
-
-		// Create the ApplicationRelayers
-		applicationRelayersForSource, minHeight, err := createApplicationRelayersForSourceChain(
-			logger,
-			relayerMetrics,
-			checkpointMetrics,
-			db,
-			ticker,
-			sourceBlockchain,
-			cfg,
-			currentHeight,
-			destinationClients,
-			signatureAggregator,
-			processMessagesSemaphore,
-		)
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to create application relayers: %w", err)
-		}
-
-		for relayerID, applicationRelayer := range applicationRelayersForSource {
-			applicationRelayers[relayerID] = applicationRelayer
-		}
-		minHeights[sourceBlockchain.GetBlockchainID()] = minHeight
-
-		logger.Info("Created application relayers")
-	}
-	return applicationRelayers, minHeights, nil
-}
-
-// createApplicationRelayersForSourceChain creates Application Relayers for a given source blockchain.
-func createApplicationRelayersForSourceChain(
-	logger logging.Logger,
-	metrics *relayer.ApplicationRelayerMetrics,
-	checkpointMetrics *checkpoint.CheckpointManagerMetrics,
-	db database.RelayerDatabase,
-	ticker *utils.Ticker,
-	sourceBlockchain *config.SourceBlockchain,
-	cfg *config.Config,
-	currentHeight uint64,
-	destinationClients map[ids.ID]vms.DestinationClient,
-	signatureAggregator *aggregator.SignatureAggregator,
-	processMessageSemaphore chan struct{},
-) (map[common.Hash]*relayer.ApplicationRelayer, uint64, error) {
-	// Create the ApplicationRelayers
-	logger.Info("Creating application relayers")
-	applicationRelayers := make(map[common.Hash]*relayer.ApplicationRelayer)
-
-	// Each ApplicationRelayer determines its starting height based on the configuration and database state.
-	// The Listener begins processing messages starting from the minimum height across all the ApplicationRelayers
-	// If catch up is disabled, the first block the ApplicationRelayer processes is the next block after the current height
-	//
-	// Only the relayers of protocols with a listener count towards the minimum. A relayer's
-	// checkpoint is only advanced by its own protocol's listener, so the checkpoint of a
-	// listener-less relayer never moves and would otherwise pin the starting height forever.
-	var height, minHeight uint64
-	if !cfg.ProcessMissedBlocks {
-		logger.Info("processed-missed-blocks set to false, starting processing from chain head")
-		height = currentHeight + 1
-		minHeight = height
-	}
-
-	for _, protocol := range sourceBlockchain.Protocols() {
-		for _, relayerID := range database.GetProtocolRelayerIDs(sourceBlockchain, protocol) {
-			log := logger.With(
-				zap.Stringer("relayerID", relayerID.ID),
-				zap.Stringer("destinationBlockchainID", relayerID.DestinationBlockchainID),
-				zap.Stringer("originSenderAddress", relayerID.OriginSenderAddress),
-				zap.Stringer("destinationAddress", relayerID.DestinationAddress),
-			)
-			// Calculate the catch-up starting block height, and update the min height if necessary
-			if cfg.ProcessMissedBlocks {
-				var err error
-				height, err = database.CalculateStartingBlockHeight(
-					log,
-					db,
-					relayerID,
-					sourceBlockchain.ProcessHistoricalBlocksFromHeight,
-					currentHeight,
-				)
-				if err != nil {
-					log.Error("Failed to calculate starting block height", zap.Error(err))
-					return nil, 0, err
-				}
-
-				// Update the min height. This is the height that the listener will start processing from
-				if protocol.HasListener() && (minHeight == 0 || height < minHeight) {
-					minHeight = height
-				}
-			}
-
-			checkpointManager, err := checkpoint.NewCheckpointManager(
-				log,
-				checkpointMetrics,
-				db,
-				ticker.Subscribe(),
-				relayerID,
-				height,
-			)
-			if err != nil {
-				log.Error("Failed to create checkpoint manager", zap.Error(err))
-				return nil, 0, err
-			}
-
-			applicationRelayer, err := relayer.NewApplicationRelayer(
-				log,
-				metrics,
-				relayerID,
-				destinationClients[relayerID.DestinationBlockchainID],
-				sourceBlockchain,
-				checkpointManager,
-				cfg,
-				signatureAggregator,
-				processMessageSemaphore,
-			)
-			if err != nil {
-				log.Error("Failed to create application relayer", zap.Error(err))
-				return nil, 0, err
-			}
-			applicationRelayers[relayerID.ID] = applicationRelayer
-
-			log.Info("Created application relayer")
-		}
-	}
-	return applicationRelayers, minHeight, nil
-}
-
 func createHealthTrackers(cfg *config.Config) map[ids.ID]*atomic.Bool {
 	healthTrackers := make(map[ids.ID]*atomic.Bool, len(cfg.SourceBlockchains))
 	for _, sourceBlockchain := range cfg.SourceBlockchains {
@@ -561,133 +369,11 @@ func createHealthTrackers(cfg *config.Config) map[ids.ID]*atomic.Bool {
 	return healthTrackers
 }
 
-func startMerkleSetUpdater(
-	ctx context.Context,
-	logger logging.Logger,
-	extDest *config.ExternalEVMDestination,
-	signatureAggregator *aggregator.SignatureAggregator,
-	cfg *config.Config,
-) error {
-	blockchainID, err := ids.FromString(extDest.BlockchainID)
+// fetchNetworkID asks the info API for the network ID, sending the configured headers and query params.
+func fetchNetworkID(ctx context.Context, infoAPI *basecfg.APIConfig) (uint32, error) {
+	infoClient, err := clients.NewInfoAPI(infoAPI)
 	if err != nil {
-		return fmt.Errorf("invalid blockchain ID %q: %w", extDest.BlockchainID, err)
+		return 0, fmt.Errorf("failed to create info API client: %w", err)
 	}
-	subnetID, err := ids.FromString(extDest.SubnetID)
-	if err != nil {
-		return fmt.Errorf("invalid subnet ID %q: %w", extDest.SubnetID, err)
-	}
-	ethClient, err := ethclient.DialContext(ctx, extDest.RPCEndpoint)
-	if err != nil {
-		return fmt.Errorf(
-			"failed to connect to external EVM at %s: %w",
-			config.RedactURLCredentials(extDest.RPCEndpoint), config.RedactURLError(err),
-		)
-	}
-	chainID, err := ethClient.ChainID(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get chain ID: %w", config.RedactURLError(err))
-	}
-
-	privateKey, err := crypto.HexToECDSA(extDest.PrivateKey)
-	if err != nil {
-		return fmt.Errorf("invalid private key: %w", err)
-	}
-	txOpts, err := bind.NewKeyedTransactorWithChainID(privateKey, chainID)
-	if err != nil {
-		return fmt.Errorf("failed to create transactor: %w", err)
-	}
-
-	contractAddr := common.HexToAddress(extDest.ContractAddress)
-	contract, err := merklevalidatorsetregistry.NewMerkleValidatorSetRegistry(contractAddr, ethClient)
-	if err != nil {
-		return fmt.Errorf("failed to bind MerkleValidatorSetRegistry contract: %w", err)
-	}
-
-	pChainClient := clients.NewCanonicalValidatorClient(cfg.PChainAPI)
-
-	infoClient := info.NewClient(cfg.InfoAPI.BaseURL)
-	networkID, err := infoClient.GetNetworkID(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get network ID: %w", err)
-	}
-
-	pollInterval := extDest.GetPollInterval()
-	maxUpdateInterval := time.Duration(extDest.MaxUpdateIntervalSeconds) * time.Second
-	updater := validatorupdater.NewMerkleSetUpdater(
-		logger,
-		pChainClient,
-		signatureAggregator,
-		ethClient,
-		contract,
-		txOpts,
-		networkID,
-		blockchainID,
-		subnetID,
-		pollInterval,
-		maxUpdateInterval,
-		extDest.MaxGasPriceGwei,
-		extDest.GetTxInclusionTimeout(),
-	)
-
-	return updater.Start(ctx)
-}
-
-func startZKConsensusUpdater(
-	ctx context.Context,
-	logger logging.Logger,
-	zkCfg *config.ZKConsensusUpdater,
-) error {
-	proofSource, err := newZKProofSource(zkCfg)
-	if err != nil {
-		return err
-	}
-
-	ethClient, err := ethclient.DialContext(ctx, zkCfg.RPCEndpoint)
-	if err != nil {
-		return fmt.Errorf(
-			"failed to connect to destination EVM at %s: %w",
-			config.RedactURLCredentials(zkCfg.RPCEndpoint), config.RedactURLError(err),
-		)
-	}
-	chainID, err := ethClient.ChainID(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get chain ID: %w", config.RedactURLError(err))
-	}
-
-	privateKey, err := crypto.HexToECDSA(utils.SanitizeHexString(zkCfg.PrivateKey))
-	if err != nil {
-		return fmt.Errorf("invalid private key: %w", err)
-	}
-	txOpts, err := bind.NewKeyedTransactorWithChainID(privateKey, chainID)
-	if err != nil {
-		return fmt.Errorf("failed to create transactor: %w", err)
-	}
-
-	contractAddr := common.HexToAddress(zkCfg.AdapterAddress)
-	contract, err := zkadapter.NewZKAdapter(contractAddr, ethClient)
-	if err != nil {
-		return fmt.Errorf("failed to bind ZKAdapter contract: %w", err)
-	}
-
-	updater := validatorupdater.NewConsensusUpdater(
-		logger,
-		proofSource,
-		ethClient,
-		contract,
-		contractAddr,
-		txOpts,
-		zkCfg.GetPollInterval(),
-		zkCfg.MaxGasPriceGwei,
-		zkCfg.GetTxInclusionTimeout(),
-	)
-	return updater.Start(ctx)
-}
-
-// newZKProofSource returns the source of SP1 Helios consensus proofs for a zk consensus updater.
-//
-// TODO: Return an SP1 Helios ProofSource once one is implemented. Until then, a configured zk
-// consensus updater fails at startup rather than running without proofs.
-// Issue: https://github.com/ava-labs/icm-services/issues/1626
-func newZKProofSource(*config.ZKConsensusUpdater) (validatorupdater.ProofSource, error) {
-	return nil, fmt.Errorf("zk consensus updater is not supported yet: no SP1 Helios proof source is implemented")
+	return infoClient.GetNetworkID(ctx)
 }

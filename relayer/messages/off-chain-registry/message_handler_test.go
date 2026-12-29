@@ -4,6 +4,7 @@
 package offchainregistry
 
 import (
+	"context"
 	"math/big"
 	"testing"
 
@@ -274,7 +275,7 @@ func TestSendMessageChecksReceiptStatus(t *testing.T) {
 			signedMessage, err := warp.NewMessage(unsignedMessage, &warp.BitSetSignature{})
 			require.NoError(t, err)
 
-			hash, err := handler.(*messageHandler).SendMessage(signedMessage)
+			hash, err := handler.(*messageHandler).SendMessage(context.Background(), signedMessage)
 			require.Equal(t, test.expectedHash, hash)
 			if !test.expectedError {
 				require.NoError(t, err)

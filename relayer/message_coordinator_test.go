@@ -120,3 +120,67 @@ func hasLabel(metric *dto.Metric, name, value string) bool {
 	}
 	return false
 }
+
+// A message is routed to the most specific application relayer registered for it: one for its
+// exact origin sender and destination address first, then one for its origin sender, then one for
+// its destination address, then the one that accepts any addresses.
+func TestGetApplicationRelayer(t *testing.T) {
+	protocol := common.HexToAddress("0xaa")
+	sourceBlockchainID := ids.GenerateTestID()
+	destinationBlockchainID := ids.GenerateTestID()
+	originSender := common.HexToAddress("0x01")
+	destination := common.HexToAddress("0x02")
+	anyAddress := database.AllAllowedAddress
+
+	// The registered keys in order of precedence, as (origin sender, destination address).
+	keys := [][2]common.Address{
+		{originSender, destination},
+		{originSender, anyAddress},
+		{anyAddress, destination},
+		{anyAddress, anyAddress},
+	}
+	newRelayer := func(key [2]common.Address) *ApplicationRelayer {
+		return &ApplicationRelayer{
+			relayerID: database.NewRelayerID(protocol, sourceBlockchainID, destinationBlockchainID, key[0], key[1]),
+		}
+	}
+	newCoordinator := func(relayers ...*ApplicationRelayer) *MessageCoordinator {
+		registered := make(map[common.Hash]*ApplicationRelayer, len(relayers))
+		for _, relayer := range relayers {
+			registered[relayer.relayerID.ID] = relayer
+		}
+		return NewMessageCoordinator(logging.NoLog{}, nil, registered, nil)
+	}
+	lookup := func(coordinator *MessageCoordinator) *ApplicationRelayer {
+		return coordinator.getApplicationRelayer(
+			protocol, sourceBlockchainID, originSender, destinationBlockchainID, destination,
+		)
+	}
+
+	// With the relayers for keys[first:] registered, the message goes to the one for keys[first].
+	for first := range keys {
+		var relayers []*ApplicationRelayer
+		for _, key := range keys[first:] {
+			relayers = append(relayers, newRelayer(key))
+		}
+		require.Same(t, relayers[0], lookup(newCoordinator(relayers...)), "first registered key: %d", first)
+	}
+
+	// Relayers for other addresses, another protocol or another route do not match.
+	otherAddress := common.HexToAddress("0x03")
+	otherProtocol := newRelayer(keys[3])
+	otherProtocol.relayerID = database.NewRelayerID(
+		common.HexToAddress("0xbb"), sourceBlockchainID, destinationBlockchainID, anyAddress, anyAddress,
+	)
+	otherRoute := newRelayer(keys[3])
+	otherRoute.relayerID = database.NewRelayerID(
+		protocol, sourceBlockchainID, ids.GenerateTestID(), anyAddress, anyAddress,
+	)
+	coordinator := newCoordinator(
+		newRelayer([2]common.Address{otherAddress, destination}),
+		newRelayer([2]common.Address{originSender, otherAddress}),
+		otherProtocol,
+		otherRoute,
+	)
+	require.Nil(t, lookup(coordinator))
+}
