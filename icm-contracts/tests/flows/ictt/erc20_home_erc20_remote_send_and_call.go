@@ -152,13 +152,11 @@ func ERC20TokenHomeERC20TokenRemoteSendAndCall(
 			aggregator,
 		)
 
-		event, err := utils.GetEventFromLogs(receipt.Logs, erc20TokenRemote.ParseCallSucceeded)
-		Expect(err).Should(BeNil())
+		event := utils.MustContainEvent(receipt, erc20TokenRemote.ParseCallSucceeded)
 		Expect(event.RecipientContract).Should(Equal(input.RecipientContract))
 		Expect(event.Amount).Should(Equal(transferredAmount))
 
-		receiverEvent, err := utils.GetEventFromLogs(receipt.Logs, remoteMockERC20SACR.ParseTokensReceived)
-		Expect(err).Should(BeNil())
+		receiverEvent := utils.MustContainEvent(receipt, remoteMockERC20SACR.ParseTokensReceived)
 		Expect(receiverEvent.Amount).Should(Equal(transferredAmount))
 		Expect(receiverEvent.Payload).Should(Equal(input.RecipientPayload))
 
@@ -263,13 +261,11 @@ func ERC20TokenHomeERC20TokenRemoteSendAndCall(
 			aggregator,
 		)
 
-		homeEvent, err := utils.GetEventFromLogs(receipt.Logs, erc20TokenHome.ParseCallSucceeded)
-		Expect(err).Should(BeNil())
+		homeEvent := utils.MustContainEvent(receipt, erc20TokenHome.ParseCallSucceeded)
 		Expect(homeEvent.RecipientContract).Should(Equal(inputB.RecipientContract))
 		Expect(homeEvent.Amount).Should(Equal(transferredAmount))
 
-		receiverEvent, err := utils.GetEventFromLogs(receipt.Logs, homeMockERC20SACR.ParseTokensReceived)
-		Expect(err).Should(BeNil())
+		receiverEvent := utils.MustContainEvent(receipt, homeMockERC20SACR.ParseTokensReceived)
 		Expect(receiverEvent.Amount).Should(Equal(transferredAmount))
 		Expect(receiverEvent.Payload).Should(Equal(inputB.RecipientPayload))
 

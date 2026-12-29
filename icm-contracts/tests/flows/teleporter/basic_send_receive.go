@@ -81,11 +81,9 @@ func BasicSendReceive(
 		nil,
 		aggregator,
 	)
-	receiveEvent, err := utils.GetEventFromLogs(
-		deliveryReceipt.Logs,
-		teleporter.TeleporterMessenger(&l1BInfo).ParseReceiveCrossChainMessage,
+	receiveEvent := utils.MustContainEvent(
+		deliveryReceipt, teleporter.TeleporterMessenger(&l1BInfo).ParseReceiveCrossChainMessage,
 	)
-	Expect(err).Should(BeNil())
 
 	// Check Teleporter message received on the destination
 	delivered, err := teleporter.TeleporterMessenger(&l1BInfo).MessageReceived(

@@ -91,22 +91,19 @@ func BatchRelay(
 		sentMessages.Add(strconv.Itoa(i))
 	}
 
-	optsA, err := bind.NewKeyedTransactorWithChainID(fundedKey, l1AInfo.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err := batchMessengerA.SendMessages(
-		optsA,
-		l1BInfo.BlockchainID,
-		batchMessengerAddressB,
-		common.Address{},
-		big.NewInt(0),
-		// Per message, not for the batch as a whole: sendMessages applies this
-		// requiredGasLimit to each of the messages it sends.
-		big.NewInt(300000),
-		sentMessages.List(),
-	)
-	Expect(err).Should(BeNil())
-
-	utils.WaitForTransactionSuccess(ctx, l1AInfo.EthClient, tx.Hash())
+	utils.Transact(ctx, l1AInfo.EVMTestInfo, fundedKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return batchMessengerA.SendMessages(
+			opts,
+			l1BInfo.BlockchainID,
+			batchMessengerAddressB,
+			common.Address{},
+			big.NewInt(0),
+			// Per message, not for the batch as a whole: sendMessages applies this
+			// requiredGasLimit to each of the messages it sends.
+			big.NewInt(300000),
+			sentMessages.List(),
+		)
+	})
 
 	// Wait for the message on the destination
 	maxWait := 40

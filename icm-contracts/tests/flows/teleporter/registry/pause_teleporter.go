@@ -6,6 +6,7 @@ import (
 	localnetwork "github.com/ava-labs/icm-services/icm-contracts/tests/network"
 	"github.com/ava-labs/icm-services/icm-contracts/tests/utils"
 	"github.com/ava-labs/libevm/accounts/abi/bind"
+	"github.com/ava-labs/libevm/core/types"
 	. "github.com/onsi/gomega"
 )
 
@@ -38,17 +39,12 @@ func PauseTeleporter(
 	)
 
 	// Pause Teleporter on L1 B
-	opts, err := bind.NewKeyedTransactorWithChainID(
-		fundedKey,
-		l1BInfo.EVMChainID,
+	receipt := utils.Transact(
+		ctx, l1BInfo.EVMTestInfo, fundedKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+			return testMessengerB.PauseTeleporterAddress(opts, teleporterAddress)
+		},
 	)
-	Expect(err).Should(BeNil())
-	tx, err := testMessengerB.PauseTeleporterAddress(opts, teleporterAddress)
-	Expect(err).Should(BeNil())
-
-	receipt := utils.WaitForTransactionSuccess(ctx, l1BInfo.EthClient, tx.Hash())
-	pauseTeleporterEvent, err := utils.GetEventFromLogs(receipt.Logs, testMessengerB.ParseTeleporterAddressPaused)
-	Expect(err).Should(BeNil())
+	pauseTeleporterEvent := utils.MustContainEvent(receipt, testMessengerB.ParseTeleporterAddressPaused)
 	Expect(pauseTeleporterEvent.TeleporterAddress).Should(Equal(teleporterAddress))
 
 	isPaused, err := testMessengerB.IsTeleporterAddressPaused(&bind.CallOpts{}, teleporterAddress)
@@ -73,12 +69,12 @@ func PauseTeleporter(
 	)
 
 	// Unpause Teleporter on L1 B
-	tx, err = testMessengerB.UnpauseTeleporterAddress(opts, teleporterAddress)
-	Expect(err).Should(BeNil())
-
-	receipt = utils.WaitForTransactionSuccess(ctx, l1BInfo.EthClient, tx.Hash())
-	unpauseTeleporterEvent, err := utils.GetEventFromLogs(receipt.Logs, testMessengerB.ParseTeleporterAddressUnpaused)
-	Expect(err).Should(BeNil())
+	receipt = utils.Transact(
+		ctx, l1BInfo.EVMTestInfo, fundedKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+			return testMessengerB.UnpauseTeleporterAddress(opts, teleporterAddress)
+		},
+	)
+	unpauseTeleporterEvent := utils.MustContainEvent(receipt, testMessengerB.ParseTeleporterAddressUnpaused)
 	Expect(unpauseTeleporterEvent.TeleporterAddress).Should(Equal(teleporterAddress))
 
 	isPaused, err = testMessengerB.IsTeleporterAddressPaused(&bind.CallOpts{}, teleporterAddress)

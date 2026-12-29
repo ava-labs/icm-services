@@ -75,11 +75,7 @@ func relayAlteredMessage(
 	network *localnetwork.LocalAvalancheNetwork,
 ) {
 	// Fetch the Teleporter message from the logs
-	sendEvent, err := utils.GetEventFromLogs(
-		sourceReceipt.Logs,
-		teleporter.TeleporterMessenger(&source).ParseSendCrossChainMessage,
-	)
-	Expect(err).Should(BeNil())
+	sendEvent := utils.MustContainEvent(sourceReceipt, teleporter.TeleporterMessenger(&source).ParseSendCrossChainMessage)
 
 	aggregator := network.GetSignatureAggregator()
 	defer aggregator.Shutdown()

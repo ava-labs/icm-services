@@ -10,6 +10,7 @@ import (
 	"github.com/ava-labs/icm-services/log"
 	"github.com/ava-labs/libevm/accounts/abi/bind"
 	"github.com/ava-labs/libevm/common"
+	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/crypto"
 	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
@@ -24,19 +25,8 @@ func DeployExampleERC20(
 	senderKey *ecdsa.PrivateKey,
 	source testinfo.L1TestInfo,
 ) (common.Address, *exampleerc20.ExampleERC20) {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, source.EVMChainID)
-	Expect(err).Should(BeNil())
-
 	// Deploy Mock ERC20 contract
-	address, tx, token, err := exampleerc20.DeployExampleERC20(opts, source.EthClient)
-	Expect(err).Should(BeNil())
-	log.Info("Deployed Mock ERC20 contract",
-		zap.String("address", address.Hex()),
-		zap.String("txHash", tx.Hash().Hex()),
-	)
-
-	// Wait for the transaction to be mined
-	WaitForTransactionSuccess(ctx, source.EthClient, tx.Hash())
+	address, token := Deploy(ctx, source.EVMTestInfo, senderKey, exampleerc20.DeployExampleERC20)
 
 	// Check that the deployer has the expected initial balance
 	senderAddress := crypto.PubkeyToAddress(senderKey.PublicKey)
@@ -55,14 +45,11 @@ func ERC20Approve(
 	source testinfo.L1TestInfo,
 	senderKey *ecdsa.PrivateKey,
 ) {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, source.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err := token.Approve(opts, spender, amount)
-	Expect(err).Should(BeNil())
+	receipt := Transact(ctx, source.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return token.Approve(opts, spender, amount)
+	})
 	log.Info("Approved ERC20",
 		zap.String("spender", spender.Hex()),
-		zap.String("txHash", tx.Hash().Hex()),
+		zap.String("txHash", receipt.TxHash.Hex()),
 	)
-
-	WaitForTransactionSuccess(ctx, source.EthClient, tx.Hash())
 }
