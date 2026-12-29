@@ -172,6 +172,7 @@ func NewDestinationClient(
 				currentNonce:       currentNonce,
 				messageChan:        make(chan txData),
 				queuedTxSemaphore:  make(chan struct{}, poolTxsPerAccount),
+				exhausted:          make(chan struct{}),
 				txInclusionTimeout: destClient.txInclusionTimeout,
 				destinationClient:  destClient.avaRPCClient,
 			}

@@ -134,6 +134,7 @@ func NewExternalEVMDestinationClient(
 			currentNonce:       nonce,
 			messageChan:        make(chan txData),
 			queuedTxSemaphore:  make(chan struct{}, externalEVMPoolTxsPerAccount),
+			exhausted:          make(chan struct{}),
 			txInclusionTimeout: destClient.txInclusionTimeout,
 			destinationClient:  destClient.ethClient,
 		}

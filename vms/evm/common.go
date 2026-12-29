@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"math/big"
 	"reflect"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/ava-labs/avalanchego/utils/logging"
@@ -74,7 +76,13 @@ type concurrentSigner struct {
 	messageChan chan txData
 	// Semaphore to limit the number of transactions in the mempool for
 	// each account, otherwise they may be dropped.
-	queuedTxSemaphore  chan struct{}
+	queuedTxSemaphore chan struct{}
+	// unconfirmedTxs is the number of slots held by transactions that were not confirmed within
+	// txInclusionTimeout. These slots are never released, see waitForReceipt.
+	unconfirmedTxs atomic.Int64
+	// exhausted is closed once unconfirmed transactions hold every slot, after which this signer
+	// can never send another transaction.
+	exhausted          chan struct{}
 	txInclusionTimeout time.Duration
 	destinationClient  DestinationRPCClient
 }
@@ -253,6 +261,12 @@ func (s *concurrentSigner) waitForReceipt(
 
 	err := utils.WithRetriesTimeout(operation, notify, s.txInclusionTimeout)
 	if err != nil {
+		// The transaction may still be in the mempool, so its slot is kept. Once that is true of
+		// every slot, callers must stop waiting for this signer.
+		if s.unconfirmedTxs.Add(1) == int64(cap(s.queuedTxSemaphore)) {
+			s.logger.Error("Every queued transaction slot is held by an unconfirmed transaction")
+			close(s.exhausted)
+		}
 		resultChan <- txResult{
 			receipt: nil,
 			err:     fmt.Errorf("failed to get transaction receipt: %w", err),
@@ -315,6 +329,13 @@ func getFeePerGas(
 	return gasFeeCap, gasTipCap, nil
 }
 
+var errNoUsableSigner = errors.New(
+	"no eligible signer can send: unconfirmed transactions hold all of their queued transaction slots",
+)
+
+// SendTx sends a transaction from the first of the eligible [concurrentSigners] that has a free
+// slot, and waits for its receipt. It returns [errNoUsableSigner] if none of them can ever have a
+// free slot again, so that the failure reaches the caller instead of blocking it forever.
 func SendTx(
 	logger logging.Logger,
 	client DestinationRPCClient,
@@ -351,6 +372,8 @@ func SendTx(
 		resultChan: resultChan,
 	}
 
+	// Each eligible signer has two consecutive cases: sending it the message, and learning that it
+	// is exhausted.
 	var cases []reflect.SelectCase
 	for _, concurrentSigner := range concurrentSigners {
 		signerAddress := concurrentSigner.signer.Address()
@@ -365,15 +388,30 @@ func SendTx(
 			"Signer eligible to deliver message",
 			zap.Any("address", signerAddress),
 		)
-		cases = append(cases, reflect.SelectCase{
-			Dir:  reflect.SelectSend,
-			Chan: reflect.ValueOf(concurrentSigner.messageChan),
-			Send: reflect.ValueOf(messageData),
-		})
+		cases = append(cases,
+			reflect.SelectCase{
+				Dir:  reflect.SelectSend,
+				Chan: reflect.ValueOf(concurrentSigner.messageChan),
+				Send: reflect.ValueOf(messageData),
+			},
+			reflect.SelectCase{
+				Dir:  reflect.SelectRecv,
+				Chan: reflect.ValueOf(concurrentSigner.exhausted),
+			},
+		)
 	}
 
 	// Select an available, eligible signer
-	reflect.Select(cases)
+	for {
+		if len(cases) == 0 {
+			return nil, errNoUsableSigner
+		}
+		chosen, _, _ := reflect.Select(cases)
+		if cases[chosen].Dir == reflect.SelectSend {
+			break
+		}
+		cases = slices.Delete(cases, chosen-1, chosen+1)
+	}
 
 	// Wait for the receipt or error to be returned
 	// We need to wait for the transaction inclusion, and also the receipt to be returned.

@@ -5,6 +5,7 @@ package evm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ava-labs/avalanchego/utils/logging"
+	"github.com/ava-labs/avalanchego/utils/set"
 	avalancheWarp "github.com/ava-labs/avalanchego/vms/platformvm/warp"
 	basecfg "github.com/ava-labs/icm-services/config"
 	"github.com/ava-labs/icm-services/peers/clients"
@@ -23,6 +25,7 @@ import (
 	"github.com/ava-labs/icm-services/utils"
 	mock_ethclient "github.com/ava-labs/icm-services/vms/evm/mocks"
 	"github.com/ava-labs/icm-services/vms/evm/signer"
+	ethereum "github.com/ava-labs/libevm"
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/core/types"
 	"github.com/stretchr/testify/require"
@@ -374,6 +377,160 @@ func TestSendTxTimeoutDoesNotDeadlockSigner(t *testing.T) {
 	case <-time.After(utils.DefaultRPCTimeout):
 		require.FailNow(t, "signer worker deadlocked: second SendTx never completed after first timed out")
 	}
+}
+
+// newTestConcurrentSigners returns running signers with [numSlots] queued transaction slots each.
+func newTestConcurrentSigners(
+	t *testing.T,
+	client DestinationRPCClient,
+	privateKeys []string,
+	numSlots int,
+	txInclusionTimeout time.Duration,
+) []*readonlyConcurrentSigner {
+	t.Helper()
+	txSigners, err := signer.NewTxSigners(privateKeys)
+	require.NoError(t, err)
+
+	signers := make([]*readonlyConcurrentSigner, len(txSigners))
+	for i, txSigner := range txSigners {
+		s := &concurrentSigner{
+			logger:             logging.NoLog{},
+			signer:             txSigner,
+			messageChan:        make(chan txData),
+			queuedTxSemaphore:  make(chan struct{}, numSlots),
+			exhausted:          make(chan struct{}),
+			txInclusionTimeout: txInclusionTimeout,
+			destinationClient:  client,
+		}
+		go s.processIncomingTransactions()
+		signers[i] = (*readonlyConcurrentSigner)(s)
+	}
+	return signers
+}
+
+// A transaction that is not confirmed in time keeps its slot, so a signer whose slots are all held
+// by such transactions never sends again. SendTx must report that. If it waited for the signer
+// instead, the relayer would neither deliver messages nor exit and restart.
+func TestSendTxExhaustedSigners(t *testing.T) {
+	const (
+		numSlots           = 2
+		txInclusionTimeout = 10 * time.Millisecond
+	)
+	privateKeys := []string{
+		destinationSubnet.AccountPrivateKeys[0],
+		"0000000000000000000000000000000000000000000000000000000000000042",
+	}
+
+	for _, numSigners := range []int{1, 2} {
+		t.Run(fmt.Sprintf("%d signers", numSigners), func(t *testing.T) {
+			mockClient := mock_ethclient.NewMockDestinationRPCClient(gomock.NewController(t))
+			mockClient.EXPECT().SuggestGasTipCap(gomock.Any()).Return(big.NewInt(0), nil).AnyTimes()
+			mockClient.EXPECT().TransactionReceipt(gomock.Any(), gomock.Any()).
+				Return(nil, ethereum.NotFound).AnyTimes()
+			// Every slot of every signer is used before SendTx gives up, and no more than that.
+			mockClient.EXPECT().SendTransaction(gomock.Any(), gomock.Any()).
+				Return(nil).Times(numSigners * numSlots)
+
+			signers := newTestConcurrentSigners(
+				t, mockClient, privateKeys[:numSigners], numSlots, txInclusionTimeout,
+			)
+			sendTx := func(deliverers set.Set[common.Address]) error {
+				_, err := SendTx(
+					logging.NoLog{},
+					mockClient,
+					&GasFeeConfig{
+						maxBaseFee:                 big.NewInt(100),
+						suggestedPriorityFeeBuffer: big.NewInt(0),
+						maxPriorityFeePerGas:       big.NewInt(0),
+					},
+					signers,
+					nil,
+					big.NewInt(5),
+					deliverers,
+					common.Address{},
+					0,
+					nil,
+					txInclusionTimeout,
+				)
+				return err
+			}
+
+			// Exhaust the signers one at a time. The next one must be usable next to the exhausted ones.
+			for i := range signers {
+				eligible := set.Of(SenderAddresses(signers[:i+1])...)
+				for range numSlots {
+					require.ErrorIs(t, sendTx(eligible), ethereum.NotFound)
+				}
+				require.ErrorIs(t, sendTx(eligible), errNoUsableSigner)
+			}
+			require.ErrorIs(t, sendTx(nil), errNoUsableSigner)
+		})
+	}
+}
+
+// A caller that is already waiting for a slot when the last one is lost must be told too.
+func TestSendTxSignerExhaustedWhileWaiting(t *testing.T) {
+	const (
+		numSlots           = 2
+		numCallers         = 4 * numSlots
+		txInclusionTimeout = 10 * time.Millisecond
+	)
+	mockClient := mock_ethclient.NewMockDestinationRPCClient(gomock.NewController(t))
+	mockClient.EXPECT().SuggestGasTipCap(gomock.Any()).Return(big.NewInt(0), nil).AnyTimes()
+	mockClient.EXPECT().SendTransaction(gomock.Any(), gomock.Any()).Return(nil).Times(numSlots)
+
+	// No receipt lookup is answered until every caller has called SendTx.
+	allCalled := make(chan struct{})
+	mockClient.EXPECT().TransactionReceipt(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(context.Context, common.Hash) (*types.Receipt, error) {
+			<-allCalled
+			return nil, ethereum.NotFound
+		},
+	).AnyTimes()
+
+	destClient := destinationClient{
+		readonlyConcurrentSigners: newTestConcurrentSigners(
+			t, mockClient, destinationSubnet.AccountPrivateKeys, numSlots, txInclusionTimeout,
+		),
+		avaRPCClient: mockClient,
+		evmChainID:   big.NewInt(5),
+		gasFeeConfig: &GasFeeConfig{
+			maxBaseFee:                 big.NewInt(100),
+			suggestedPriorityFeeBuffer: big.NewInt(0),
+			maxPriorityFeePerGas:       big.NewInt(0),
+		},
+		txInclusionTimeout: txInclusionTimeout,
+	}
+
+	errs := make(chan error, numCallers)
+	var calling sync.WaitGroup
+	for range numCallers {
+		calling.Add(1)
+		go func() {
+			calling.Done()
+			_, err := destClient.SendTx(logging.NoLog{}, nil, nil, common.Address{}, 0, nil)
+			errs <- err
+		}()
+	}
+	calling.Wait()
+	close(allCalled)
+
+	var unconfirmed, noSigner int
+	for range numCallers {
+		select {
+		case err := <-errs:
+			if errors.Is(err, errNoUsableSigner) {
+				noSigner++
+			} else {
+				require.ErrorIs(t, err, ethereum.NotFound)
+				unconfirmed++
+			}
+		case <-time.After(utils.DefaultRPCTimeout):
+			require.FailNow(t, "SendTx is still waiting for a signer that can never send again")
+		}
+	}
+	require.Equal(t, numSlots, unconfirmed)
+	require.Equal(t, numCallers-numSlots, noSigner)
 }
 
 // TestGetPChainHeightForDestinationEpochCache verifies that the current epoch is fetched from the
