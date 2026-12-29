@@ -5,6 +5,7 @@ package evm
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"math/big"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/utils/logging"
 	avalancheWarp "github.com/ava-labs/avalanchego/vms/platformvm/warp"
 	basecfg "github.com/ava-labs/icm-services/config"
@@ -523,6 +525,8 @@ func newRecordingDestinationClient(
 		AccountPrivateKeys: []string{"56289e99c94b6912bfc12adc093c9b51124f0dc54ac7a766b2bc5ccf558d8027"},
 	}
 
+	require.NoError(t, destinationBlockchain.Validate())
+
 	client, err := NewDestinationClient(logging.NoLog{}, &destinationBlockchain, time.Minute)
 	require.NoError(t, err)
 
@@ -681,4 +685,46 @@ func TestDestinationClient_AllRPCCallsForwardHTTPHeaders(t *testing.T) {
 		"Authorization": "Bearer test-token",
 		"X-API-Key":     "secret-key",
 	})
+}
+
+// A destination whose IDs are hex-encoded in the configuration gets the same client as one whose
+// IDs are cb58-encoded: the client reports the parsed blockchain ID, and addresses the node's
+// ProposerVM API by the cb58 form the node's API paths use.
+func TestDestinationClient_HexEncodedBlockchainID(t *testing.T) {
+	blockchainID, err := ids.FromString("S4mMqUXe7vHsGiRAma6bv3CKnyaLssyAxmQ2KvFpX1KEvfFCD")
+	require.NoError(t, err)
+	subnetID, err := ids.FromString("2TGBXcnwx5PqiXWiqxAKUaNSqDguXNh1mxnp82jui68hxJSZAx")
+	require.NoError(t, err)
+
+	var lock sync.Mutex
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lock.Lock()
+		paths = append(paths, r.URL.Path)
+		lock.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"0x1"}`))
+	}))
+	t.Cleanup(server.Close)
+
+	destinationBlockchain := config.DestinationBlockchain{
+		SubnetID:           "0x" + hex.EncodeToString(subnetID[:]),
+		BlockchainID:       "0x" + hex.EncodeToString(blockchainID[:]),
+		RPCEndpoint:        basecfg.APIConfig{BaseURL: server.URL},
+		AccountPrivateKeys: []string{"56289e99c94b6912bfc12adc093c9b51124f0dc54ac7a766b2bc5ccf558d8027"},
+	}
+	require.NoError(t, destinationBlockchain.Validate())
+
+	client, err := NewDestinationClient(logging.NoLog{}, &destinationBlockchain, time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, blockchainID, client.DestinationBlockchainID())
+
+	// The stub server's answer is not an epoch, so the lookup itself fails; what matters here is
+	// the path it was sent to.
+	_, _ = client.GetPChainHeightForDestination(context.Background())
+	lock.Lock()
+	defer lock.Unlock()
+	require.Contains(t, paths, "/ext/bc/"+blockchainID.String()+"/proposervm")
 }
