@@ -7,6 +7,7 @@ import (
 	"github.com/ava-labs/icm-services/icm-contracts/tests/utils"
 	"github.com/ava-labs/libevm/accounts/abi/bind"
 	"github.com/ava-labs/libevm/common"
+	"github.com/ava-labs/libevm/core/types"
 	. "github.com/onsi/gomega"
 )
 
@@ -118,24 +119,18 @@ func TeleporterRegistry(
 	)
 
 	// Update minimum Teleporter version on destination chain
-	opts, err := bind.NewKeyedTransactorWithChainID(fundedKey, l1BInfo.EVMChainID)
-	Expect(err).Should(BeNil())
-
 	latestVersionB, err := teleporter.TeleporterRegistry(l1BInfo).LatestVersion(&bind.CallOpts{})
 	Expect(err).Should(BeNil())
 	minTeleporterVersion, err := testMessengerB.GetMinTeleporterVersion(&bind.CallOpts{})
 	Expect(err).Should(BeNil())
-	tx, err := testMessengerB.UpdateMinTeleporterVersion(opts, latestVersionB)
-	Expect(err).Should(BeNil())
-
-	receipt := utils.WaitForTransactionSuccess(ctx, l1BInfo.EthClient, tx.Hash())
+	receipt := utils.Transact(
+		ctx, l1BInfo.EVMTestInfo, fundedKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+			return testMessengerB.UpdateMinTeleporterVersion(opts, latestVersionB)
+		},
+	)
 
 	// Verify that minTeleporterVersion updated
-	minTeleporterVersionUpdatedEvent, err := utils.GetEventFromLogs(
-		receipt.Logs,
-		testMessengerB.ParseMinTeleporterVersionUpdated,
-	)
-	Expect(err).Should(BeNil())
+	minTeleporterVersionUpdatedEvent := utils.MustContainEvent(receipt, testMessengerB.ParseMinTeleporterVersionUpdated)
 	Expect(minTeleporterVersionUpdatedEvent.OldMinTeleporterVersion.Cmp(minTeleporterVersion)).Should(Equal(0))
 	Expect(minTeleporterVersionUpdatedEvent.NewMinTeleporterVersion.Cmp(latestVersionB)).Should(Equal(0))
 

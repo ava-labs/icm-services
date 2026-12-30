@@ -82,11 +82,7 @@ func SendSpecificReceipts(
 		nil,
 		aggregator,
 	)
-	receiveEvent1, err := utils.GetEventFromLogs(
-		deliveryReceipt1.Logs,
-		l1BTeleporterMessenger.ParseReceiveCrossChainMessage,
-	)
-	Expect(err).Should(BeNil())
+	receiveEvent1 := utils.MustContainEvent(deliveryReceipt1, l1BTeleporterMessenger.ParseReceiveCrossChainMessage)
 	Expect(receiveEvent1.MessageID[:]).Should(Equal(messageID1[:]))
 
 	// Check that the first message was delivered
@@ -111,10 +107,7 @@ func SendSpecificReceipts(
 		nil,
 		aggregator,
 	)
-	receiveEvent2, err := utils.GetEventFromLogs(
-		deliveryReceipt2.Logs,
-		l1BTeleporterMessenger.ParseReceiveCrossChainMessage)
-	Expect(err).Should(BeNil())
+	receiveEvent2 := utils.MustContainEvent(deliveryReceipt2, l1BTeleporterMessenger.ParseReceiveCrossChainMessage)
 	Expect(receiveEvent2.MessageID[:]).Should(Equal(messageID2[:]))
 
 	// Check that the second message was delivered
@@ -217,11 +210,7 @@ func SendSpecificReceipts(
 	Expect(utils.CheckReceiptReceived(receipt, messageID1, l1ATeleporterMessenger)).Should(BeFalse())
 	Expect(utils.CheckReceiptReceived(receipt, messageID2, l1ATeleporterMessenger)).Should(BeFalse())
 
-	receiveEvent, err := utils.GetEventFromLogs(
-		receipt.Logs,
-		l1ATeleporterMessenger.ParseReceiveCrossChainMessage,
-	)
-	Expect(err).Should(BeNil())
+	receiveEvent := utils.MustContainEvent(receipt, l1ATeleporterMessenger.ParseReceiveCrossChainMessage)
 	log.Info("Receipt included",
 		zap.Int("count", len(receiveEvent.Message.Receipts)),
 		zap.Any("receipts", receiveEvent.Message.Receipts),

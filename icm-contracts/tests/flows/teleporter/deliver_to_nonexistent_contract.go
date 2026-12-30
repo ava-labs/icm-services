@@ -10,6 +10,7 @@ import (
 	"github.com/ava-labs/icm-services/log"
 	"github.com/ava-labs/libevm/accounts/abi/bind"
 	"github.com/ava-labs/libevm/common"
+	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/crypto"
 	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
@@ -63,28 +64,21 @@ func DeliverToNonExistentContract(
 	// Call the example messenger contract on L1 A
 	//
 	log.Info("Calling ExampleMessenger on L1 A")
-	optsA, err := bind.NewKeyedTransactorWithChainID(
-		fundedKey, l1AInfo.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err := L1AExampleMessenger.SendMessage(
-		optsA,
-		l1BInfo.BlockchainID,
-		destinationContractAddress,
-		common.BigToAddress(common.Big0),
-		big.NewInt(0),
-		testmessenger.SendMessageRequiredGas,
-		HELLO_WORLD,
+	receipt := utils.Transact(
+		ctx, l1AInfo.EVMTestInfo, fundedKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+			return L1AExampleMessenger.SendMessage(
+				opts,
+				l1BInfo.BlockchainID,
+				destinationContractAddress,
+				common.BigToAddress(common.Big0),
+				big.NewInt(0),
+				testmessenger.SendMessageRequiredGas,
+				HELLO_WORLD,
+			)
+		},
 	)
-	Expect(err).Should(BeNil())
 
-	// Wait for the transaction to be mined
-	receipt := utils.WaitForTransactionSuccess(ctx, l1AInfo.EthClient, tx.Hash())
-
-	sendEvent, err := utils.GetEventFromLogs(
-		receipt.Logs,
-		teleporter.TeleporterMessenger(&l1AInfo).ParseSendCrossChainMessage,
-	)
-	Expect(err).Should(BeNil())
+	sendEvent := utils.MustContainEvent(receipt, teleporter.TeleporterMessenger(&l1AInfo).ParseSendCrossChainMessage)
 	Expect(sendEvent.DestinationBlockchainID[:]).Should(Equal(l1BInfo.BlockchainID[:]))
 
 	teleporterMessageID := sendEvent.MessageID
@@ -107,9 +101,7 @@ func DeliverToNonExistentContract(
 		nil,
 		aggregator,
 	)
-	receiveEvent, err :=
-		utils.GetEventFromLogs(receipt.Logs, teleporter.TeleporterMessenger(&l1AInfo).ParseReceiveCrossChainMessage)
-	Expect(err).Should(BeNil())
+	receiveEvent := utils.MustContainEvent(receipt, teleporter.TeleporterMessenger(&l1AInfo).ParseReceiveCrossChainMessage)
 
 	//
 	// Check that the message was successfully relayed
@@ -126,11 +118,9 @@ func DeliverToNonExistentContract(
 	// Check that the message was not successfully executed
 	//
 	log.Info("Checking the message was not successfully executed")
-	executionFailedEvent, err := utils.GetEventFromLogs(
-		receipt.Logs,
-		teleporter.TeleporterMessenger(&l1AInfo).ParseMessageExecutionFailed,
+	executionFailedEvent := utils.MustContainEvent(
+		receipt, teleporter.TeleporterMessenger(&l1AInfo).ParseMessageExecutionFailed,
 	)
-	Expect(err).Should(BeNil())
 	Expect(executionFailedEvent.MessageID).Should(Equal(receiveEvent.MessageID))
 
 	//
@@ -161,11 +151,7 @@ func DeliverToNonExistentContract(
 		fundedKey,
 	)
 	log.Info("Checking the message was successfully executed")
-	messageExecutedEvent, err := utils.GetEventFromLogs(
-		receipt.Logs,
-		teleporter.TeleporterMessenger(&l1AInfo).ParseMessageExecuted,
-	)
-	Expect(err).Should(BeNil())
+	messageExecutedEvent := utils.MustContainEvent(receipt, teleporter.TeleporterMessenger(&l1AInfo).ParseMessageExecuted)
 	Expect(messageExecutedEvent.MessageID).Should(Equal(receiveEvent.MessageID))
 
 	//

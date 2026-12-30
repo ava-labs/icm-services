@@ -7,7 +7,6 @@ import (
 	proxyadmin "github.com/ava-labs/icm-services/abi-bindings/go/ProxyAdmin"
 	transparentupgradeableproxy "github.com/ava-labs/icm-services/abi-bindings/go/TransparentUpgradeableProxy"
 	testinfo "github.com/ava-labs/icm-services/icm-contracts/tests/test-info"
-	"github.com/ava-labs/libevm/accounts/abi/bind"
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/crypto"
 	. "github.com/onsi/gomega"
@@ -19,24 +18,16 @@ func DeployTransparentUpgradeableProxy(
 	senderKey *ecdsa.PrivateKey,
 	implAddress common.Address,
 ) (common.Address, *proxyadmin.ProxyAdmin) {
-	opts, err := bind.NewKeyedTransactorWithChainID(
-		senderKey,
-		l1.EVMChainID,
-	)
-	Expect(err).Should((BeNil()))
-
-	senderAddress := crypto.PubkeyToAddress(senderKey.PublicKey)
 	proxyAddress, tx, proxy, err := transparentupgradeableproxy.DeployTransparentUpgradeableProxy(
-		opts,
+		NewTransactOpts(l1.EVMTestInfo, senderKey),
 		l1.EthClient,
 		implAddress,
-		senderAddress,
+		crypto.PubkeyToAddress(senderKey.PublicKey),
 		[]byte{},
 	)
 	Expect(err).Should(BeNil())
 	receipt := WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
-	proxyAdminEvent, err := GetEventFromLogs(receipt.Logs, proxy.ParseAdminChanged)
-	Expect(err).Should(BeNil())
+	proxyAdminEvent := MustContainEvent(receipt, proxy.ParseAdminChanged)
 
 	proxyAdmin, err := proxyadmin.NewProxyAdmin(proxyAdminEvent.NewAdmin, l1.EthClient)
 	Expect(err).Should(BeNil())

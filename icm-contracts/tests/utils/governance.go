@@ -22,19 +22,11 @@ func DeployValidatorSetSig(
 	contractL1 testinfo.L1TestInfo,
 	validatorL1 testinfo.L1TestInfo,
 ) (common.Address, *validatorsetsig.ValidatorSetSig) {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, contractL1.EVMChainID)
-	Expect(err).Should(BeNil())
-	address, tx, validatorSetSig, err := validatorsetsig.DeployValidatorSetSig(
-		opts,
-		contractL1.EthClient,
-		validatorL1.BlockchainID,
-	)
-	Expect(err).Should(BeNil())
-
-	// Wait for the transaction to be mined
-	WaitForTransactionSuccess(ctx, contractL1.EthClient, tx.Hash())
-
-	return address, validatorSetSig
+	return Deploy(ctx, contractL1.EVMTestInfo, senderKey, func(
+		opts *bind.TransactOpts, backend bind.ContractBackend,
+	) (common.Address, *types.Transaction, *validatorsetsig.ValidatorSetSig, error) {
+		return validatorsetsig.DeployValidatorSetSig(opts, backend, validatorL1.BlockchainID)
+	})
 }
 
 // Returns Receipt for the transaction unlike TeleporterRegistry version since this is a non-teleporter case

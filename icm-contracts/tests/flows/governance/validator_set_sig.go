@@ -158,8 +158,7 @@ func ValidatorSetSig(ctx context.Context, network *localnetwork.LocalAvalancheNe
 	)
 
 	// Confirm that the Delivered event is emitted and that validatorSetSig contract has a balance of 100 of ERC20
-	deliveredEvent, err := utils.GetEventFromLogs(receipt.Logs, validatorSetSig.ParseDelivered)
-	Expect(err).Should(BeNil())
+	deliveredEvent := utils.MustContainEvent(receipt, validatorSetSig.ParseDelivered)
 	Expect(deliveredEvent.TargetContractAddress).Should(Equal(exampleERC20ContractAddressA))
 	Expect(deliveredEvent.Nonce.Cmp(big.NewInt(0))).Should(BeZero())
 
@@ -198,8 +197,7 @@ func ValidatorSetSig(ctx context.Context, network *localnetwork.LocalAvalancheNe
 	)
 
 	// Confirm that the Delivered event is emitted and that validatorSetSig contract has a balance of 150 of ERC20
-	deliveredEvent2, err := utils.GetEventFromLogs(receipt2.Logs, validatorSetSig.ParseDelivered)
-	Expect(err).Should(BeNil())
+	deliveredEvent2 := utils.MustContainEvent(receipt2, validatorSetSig.ParseDelivered)
 	Expect(deliveredEvent2.TargetContractAddress).Should(Equal(exampleERC20ContractAddressA))
 	Expect(deliveredEvent2.Nonce).Should(Equal(big.NewInt(1)))
 
@@ -231,8 +229,7 @@ func ValidatorSetSig(ctx context.Context, network *localnetwork.LocalAvalancheNe
 
 	// Confirm that the Delivered event is emitted and that validatorSetSig2 contract has a balance
 	// of 100 of ERC20
-	deliveredEvent3, err := utils.GetEventFromLogs(receipt3.Logs, validatorSetSig2.ParseDelivered)
-	Expect(err).Should(BeNil())
+	deliveredEvent3 := utils.MustContainEvent(receipt3, validatorSetSig2.ParseDelivered)
 	Expect(deliveredEvent3.TargetContractAddress).Should(Equal(exampleERC20ContractAddressB))
 	Expect(deliveredEvent.Nonce.Cmp(big.NewInt(0))).Should(BeZero())
 

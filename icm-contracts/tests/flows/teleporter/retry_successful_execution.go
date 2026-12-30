@@ -8,6 +8,7 @@ import (
 	localnetwork "github.com/ava-labs/icm-services/icm-contracts/tests/network"
 	"github.com/ava-labs/icm-services/icm-contracts/tests/utils"
 	"github.com/ava-labs/libevm/accounts/abi/bind"
+	"github.com/ava-labs/libevm/core/types"
 	. "github.com/onsi/gomega"
 )
 
@@ -42,27 +43,21 @@ func RetrySuccessfulExecution(
 	//
 	// Call the test messenger contract on L1 A
 	//
-	optsA, err := bind.NewKeyedTransactorWithChainID(fundedKey, l1AInfo.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err := l1ATestMessenger.SendMessage(
-		optsA,
-		l1BInfo.BlockchainID,
-		testMessengerContractAddressB,
-		fundedAddress,
-		big.NewInt(0),
-		testmessenger.SendMessageRequiredGas,
-		HELLO_WORLD,
+	receipt := utils.Transact(
+		ctx, l1AInfo.EVMTestInfo, fundedKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+			return l1ATestMessenger.SendMessage(
+				opts,
+				l1BInfo.BlockchainID,
+				testMessengerContractAddressB,
+				fundedAddress,
+				big.NewInt(0),
+				testmessenger.SendMessageRequiredGas,
+				HELLO_WORLD,
+			)
+		},
 	)
-	Expect(err).Should(BeNil())
 
-	// Wait for the transaction to be mined
-	receipt := utils.WaitForTransactionSuccess(ctx, l1AInfo.EthClient, tx.Hash())
-
-	event, err := utils.GetEventFromLogs(
-		receipt.Logs,
-		teleporter.TeleporterMessenger(&l1AInfo).ParseSendCrossChainMessage,
-	)
-	Expect(err).Should(BeNil())
+	event := utils.MustContainEvent(receipt, teleporter.TeleporterMessenger(&l1AInfo).ParseSendCrossChainMessage)
 	Expect(event.DestinationBlockchainID[:]).Should(Equal(l1BInfo.BlockchainID[:]))
 
 	teleporterMessageID := event.MessageID
@@ -83,9 +78,7 @@ func RetrySuccessfulExecution(
 		nil,
 		aggregator,
 	)
-	receiveEvent, err :=
-		utils.GetEventFromLogs(receipt.Logs, teleporter.TeleporterMessenger(&l1BInfo).ParseReceiveCrossChainMessage)
-	Expect(err).Should(BeNil())
+	receiveEvent := utils.MustContainEvent(receipt, teleporter.TeleporterMessenger(&l1BInfo).ParseReceiveCrossChainMessage)
 	deliveredTeleporterMessage := receiveEvent.Message
 
 	//
@@ -110,7 +103,7 @@ func RetrySuccessfulExecution(
 	optsB, err := bind.NewKeyedTransactorWithChainID(fundedKey, l1BInfo.EVMChainID)
 	Expect(err).Should(BeNil())
 
-	tx, err = teleporter.TeleporterMessenger(&l1BInfo).RetryMessageExecution(
+	tx, err := teleporter.TeleporterMessenger(&l1BInfo).RetryMessageExecution(
 		optsB,
 		l1AInfo.BlockchainID,
 		deliveredTeleporterMessage,

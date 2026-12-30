@@ -60,11 +60,7 @@ func ResubmitAlteredMessage(
 	Expect(delivered).Should(BeTrue())
 
 	// Get the Teleporter message from receive event
-	event, err := utils.GetEventFromLogs(
-		receipt.Logs,
-		teleporter.TeleporterMessenger(&l1BInfo).ParseReceiveCrossChainMessage,
-	)
-	Expect(err).Should(BeNil())
+	event := utils.MustContainEvent(receipt, teleporter.TeleporterMessenger(&l1BInfo).ParseReceiveCrossChainMessage)
 	Expect(event.MessageID[:]).Should(Equal(messageID[:]))
 	teleporterMessage := event.Message
 

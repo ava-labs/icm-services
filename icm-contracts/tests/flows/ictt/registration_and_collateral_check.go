@@ -168,8 +168,7 @@ func RegistrationAndCollateralCheck(
 	Expect(err).Should(BeNil())
 
 	receipt := utils.WaitForTransactionSuccess(ctx, cChainInfo.EthClient, tx.Hash())
-	event, err := utils.GetEventFromLogs(receipt.Logs, erc20TokenHome.ParseTokensSent)
-	Expect(err).Should(BeNil())
+	event := utils.MustContainEvent(receipt, erc20TokenHome.ParseTokensSent)
 	Expect(event.Sender).Should(Equal(crypto.PubkeyToAddress(fundedKey.PublicKey)))
 
 	// Compute the scaled amount

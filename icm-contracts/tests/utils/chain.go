@@ -564,11 +564,9 @@ func AddNativeMinterAdmin(
 	nativeMinterPrecompile, err := nativeMinter.NewINativeMinter(nativeminter.ContractAddress, l1.EthClient)
 	Expect(err).Should(BeNil())
 
-	opts, err := bind.NewKeyedTransactorWithChainID(fundedKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err := nativeMinterPrecompile.SetAdmin(opts, address)
-	Expect(err).Should(BeNil())
-	WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
+	Transact(ctx, l1.EVMTestInfo, fundedKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return nativeMinterPrecompile.SetAdmin(opts, address)
+	})
 }
 
 // Blocks until all validators specified in nodeURIs have reached the specified block height

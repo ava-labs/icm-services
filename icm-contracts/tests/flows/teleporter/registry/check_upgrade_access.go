@@ -73,8 +73,7 @@ func CheckUpgradeAccess(
 	tx, err := testMessenger.PauseTeleporterAddress(ownerOpts, teleporterAddress)
 	Expect(err).Should(BeNil())
 	receipt := utils.WaitForTransactionSuccess(ctx, l1Info.EthClient, tx.Hash())
-	pauseTeleporterEvent, err := utils.GetEventFromLogs(receipt.Logs, testMessenger.ParseTeleporterAddressPaused)
-	Expect(err).Should(BeNil())
+	pauseTeleporterEvent := utils.MustContainEvent(receipt, testMessenger.ParseTeleporterAddressPaused)
 	Expect(pauseTeleporterEvent.TeleporterAddress).Should(Equal(teleporterAddress))
 
 	isPaused, err = testMessenger.IsTeleporterAddressPaused(&bind.CallOpts{}, teleporterAddress)
@@ -100,8 +99,7 @@ func CheckUpgradeAccess(
 	tx, err = testMessenger.UnpauseTeleporterAddress(nonOwnerOpts, teleporterAddress)
 	Expect(err).Should(BeNil())
 	receipt = utils.WaitForTransactionSuccess(ctx, l1Info.EthClient, tx.Hash())
-	unpauseTeleporterEvent, err := utils.GetEventFromLogs(receipt.Logs, testMessenger.ParseTeleporterAddressUnpaused)
-	Expect(err).Should(BeNil())
+	unpauseTeleporterEvent := utils.MustContainEvent(receipt, testMessenger.ParseTeleporterAddressUnpaused)
 	Expect(unpauseTeleporterEvent.TeleporterAddress).Should(Equal(teleporterAddress))
 
 	isPaused, err = testMessenger.IsTeleporterAddressPaused(&bind.CallOpts{}, teleporterAddress)
