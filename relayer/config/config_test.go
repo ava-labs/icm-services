@@ -5,6 +5,7 @@ package config
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -22,6 +23,7 @@ import (
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/warp"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/precompileconfig"
 	"github.com/ava-labs/avalanchego/ids"
+	"github.com/ava-labs/avalanchego/utils/constants"
 	"github.com/ava-labs/avalanchego/utils/set"
 	basecfg "github.com/ava-labs/icm-services/config"
 	"github.com/ava-labs/icm-services/utils"
@@ -858,17 +860,28 @@ func TestSourceBlockchainJSONOmitsUnsetMaxBlocksPerRequest(t *testing.T) {
 	require.Contains(t, string(configuredJSON), `"max-blocks-per-request":100`)
 }
 
+// Source subnets are counted by parsed ID: a subnet shared by several sources counts once,
+// whichever encoding each source writes it in. The count is what the tracked subnet limit is
+// applied to, so counting the two encodings of one subnet separately would reject a
+// configuration that is within the limit.
 func TestCountSuppliedSubnets(t *testing.T) {
+	otherSubnetID := ids.GenerateTestID().String()
 	config := Config{
 		SourceBlockchains: []*SourceBlockchain{
 			{
-				SubnetID: "1",
+				SubnetID: testSubnetID,
 			},
 			{
-				SubnetID: "2",
+				SubnetID: otherSubnetID,
 			},
 			{
-				SubnetID: "1",
+				SubnetID: testSubnetID,
+			},
+			{
+				SubnetID: hexID(t, testSubnetID),
+			},
+			{
+				SubnetID: hexID(t, otherSubnetID),
 			},
 		},
 	}
@@ -1376,4 +1389,237 @@ func TestGetJSONTag(t *testing.T) {
 			require.Equal(t, tc.expectedTag, result)
 		})
 	}
+}
+
+// hexID returns the "0x"-prefixed hex encoding of a cb58-encoded ID.
+func hexID(t *testing.T, cb58ID string) string {
+	t.Helper()
+	id, err := ids.FromString(cb58ID)
+	require.NoError(t, err)
+	return "0x" + hex.EncodeToString(id[:])
+}
+
+// Blockchain and subnet IDs may be written hex-encoded as well as cb58-encoded, and the same ID
+// may be written differently in different places. The parsed IDs are what the rest of the relayer
+// reads, so a hex-encoded ID that passes validation works from there on.
+func TestValidateHexEncodedIDs(t *testing.T) {
+	blockchainID, err := ids.FromString(testBlockchainID)
+	require.NoError(t, err)
+	subnetID, err := ids.FromString(testSubnetID)
+	require.NoError(t, err)
+
+	source := TestValidSourceBlockchainConfig
+	source.BlockchainID = hexID(t, testBlockchainID)
+	source.SubnetID = hexID(t, testSubnetID)
+	// The destination is configured hex-encoded and referenced cb58-encoded.
+	source.SupportedDestinations = []*SupportedDestination{{BlockchainID: testBlockchainID}}
+	destination := TestValidDestinationBlockchainConfig
+	destination.BlockchainID = hexID(t, testBlockchainID)
+	destination.SubnetID = hexID(t, testSubnetID)
+
+	cfg := TestValidConfig
+	cfg.SourceBlockchains = []*SourceBlockchain{&source}
+	cfg.DestinationBlockchains = []*DestinationBlockchain{&destination}
+	require.NoError(t, cfg.Validate())
+
+	require.Equal(t, blockchainID, source.GetBlockchainID())
+	require.Equal(t, subnetID, source.GetSubnetID())
+	require.Equal(t, blockchainID, destination.GetBlockchainID())
+	require.Equal(t, subnetID, destination.GetSubnetID())
+	require.Len(t, source.SupportedDestinations, 1)
+	require.Equal(t, blockchainID, source.SupportedDestinations[0].GetBlockchainID())
+}
+
+// One chain configured twice is rejected even when its ID is written in a different encoding
+// each time.
+func TestValidateRejectsDuplicateIDsAcrossEncodings(t *testing.T) {
+	t.Run("destinations", func(t *testing.T) {
+		cb58Destination := TestValidDestinationBlockchainConfig
+		hexDestination := TestValidDestinationBlockchainConfig
+		hexDestination.BlockchainID = hexID(t, cb58Destination.BlockchainID)
+		source := TestValidSourceBlockchainConfig
+
+		cfg := TestValidConfig
+		cfg.SourceBlockchains = []*SourceBlockchain{&source}
+		cfg.DestinationBlockchains = []*DestinationBlockchain{&cb58Destination, &hexDestination}
+		require.ErrorContains(t, cfg.Validate(), "configured destination subnets must have unique chain IDs")
+	})
+	t.Run("sources", func(t *testing.T) {
+		cb58Source := TestValidSourceBlockchainConfig
+		hexSource := TestValidSourceBlockchainConfig
+		hexSource.BlockchainID = hexID(t, cb58Source.BlockchainID)
+		destination := TestValidDestinationBlockchainConfig
+
+		cfg := TestValidConfig
+		cfg.SourceBlockchains = []*SourceBlockchain{&cb58Source, &hexSource}
+		cfg.DestinationBlockchains = []*DestinationBlockchain{&destination}
+		require.ErrorContains(t, cfg.Validate(), "configured source subnets must have unique chain IDs")
+	})
+}
+
+// Initializing the Warp config of a destination reads the IDs that validation parsed. It once
+// parsed the configured strings again as cb58 only, so a hex-encoded ID passed validation and
+// then failed here at startup. A Primary Network destination needs no RPC, which lets this run
+// without a node.
+func TestInitializeWarpConfigsHexEncodedIDs(t *testing.T) {
+	destination := TestValidDestinationBlockchainConfig
+	destination.BlockchainID = hexID(t, testBlockchainID)
+	destination.SubnetID = hexID(t, constants.PrimaryNetworkID.String())
+	require.NoError(t, destination.Validate())
+
+	require.NoError(t, destination.initializeWarpConfigs(context.Background()))
+	require.Equal(t, WarpConfig{QuorumNumerator: warp.WarpDefaultQuorumNumerator}, destination.warpConfig)
+}
+
+// A source's supported destinations are compared by parsed ID, so listing one destination twice
+// is caught even when its ID is written in a different encoding each time. Only a repeat that
+// would create two relayers under the same relayer ID is rejected: the same destination may
+// still be listed in several entries with different addresses.
+func TestValidateSupportedDestinationRepeats(t *testing.T) {
+	const (
+		addressA = "0x0000000000000000000000000000000000000001"
+		addressB = "0x0000000000000000000000000000000000000002"
+	)
+	cb58ID := testBlockchainID
+	hexEncodedID := hexID(t, testBlockchainID)
+
+	testCases := []struct {
+		name          string
+		destinations  []*SupportedDestination
+		expectedError string
+	}{
+		{
+			name: "same destination in two encodings without addresses",
+			destinations: []*SupportedDestination{
+				{BlockchainID: cb58ID},
+				{BlockchainID: hexEncodedID},
+			},
+			expectedError: "is listed more than once without addresses",
+		},
+		{
+			name: "same destination in two encodings with the same address",
+			destinations: []*SupportedDestination{
+				{BlockchainID: cb58ID, Addresses: []string{addressA}},
+				{BlockchainID: hexEncodedID, Addresses: []string{addressB, addressA}},
+			},
+			expectedError: "lists address " + addressA + " more than once",
+		},
+		{
+			name: "same address twice in one entry",
+			destinations: []*SupportedDestination{
+				{BlockchainID: cb58ID, Addresses: []string{addressA, addressA}},
+			},
+			expectedError: "lists address " + addressA + " more than once",
+		},
+		{
+			name: "same destination with different addresses",
+			destinations: []*SupportedDestination{
+				{BlockchainID: cb58ID, Addresses: []string{addressA}},
+				{BlockchainID: hexEncodedID, Addresses: []string{addressB}},
+			},
+		},
+		{
+			name: "same destination with and without addresses",
+			destinations: []*SupportedDestination{
+				{BlockchainID: cb58ID},
+				{BlockchainID: hexEncodedID, Addresses: []string{addressA}},
+			},
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			source := TestValidSourceBlockchainConfig
+			source.SupportedDestinations = testCase.destinations
+			destinationBlockchainIDs := set.Of(testBlockchainID)
+
+			err := source.Validate(&destinationBlockchainIDs)
+			if testCase.expectedError == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, testCase.expectedError)
+		})
+	}
+}
+
+// With no supported destinations listed, a source supports every configured destination once,
+// even if the destination set it is given names one of them in both encodings.
+func TestValidateImplicitSupportedDestinationsAreUnique(t *testing.T) {
+	blockchainID, err := ids.FromString(testBlockchainID)
+	require.NoError(t, err)
+	source := TestValidSourceBlockchainConfig
+	destinationBlockchainIDs := set.Of(testBlockchainID, hexID(t, testBlockchainID))
+
+	require.NoError(t, source.Validate(&destinationBlockchainIDs))
+	require.Len(t, source.SupportedDestinations, 1)
+	require.Equal(t, blockchainID, source.SupportedDestinations[0].GetBlockchainID())
+}
+
+// The tracked subnet limit is applied to distinct subnets. Sources that write one subnet's ID in
+// different encodings share that subnet, so they must not push the configuration over the limit.
+func TestValidateSubnetLimitCountsParsedIDs(t *testing.T) {
+	newSources := func(subnetCount int) []*SourceBlockchain {
+		var sources []*SourceBlockchain
+		for range subnetCount {
+			subnetID := ids.GenerateTestID().String()
+			// Two sources on each subnet, one naming it cb58-encoded and one hex-encoded.
+			for _, encodedSubnetID := range []string{subnetID, hexID(t, subnetID)} {
+				source := TestValidSourceBlockchainConfig
+				source.BlockchainID = ids.GenerateTestID().String()
+				source.SubnetID = encodedSubnetID
+				sources = append(sources, &source)
+			}
+		}
+		return sources
+	}
+	newConfig := func(subnetCount int) Config {
+		destination := TestValidDestinationBlockchainConfig
+		cfg := TestValidConfig
+		cfg.SourceBlockchains = newSources(subnetCount)
+		cfg.DestinationBlockchains = []*DestinationBlockchain{&destination}
+		return cfg
+	}
+
+	atLimit := newConfig(suppliedSubnetsLimit)
+	require.NoError(t, atLimit.Validate())
+
+	overLimit := newConfig(suppliedSubnetsLimit + 1)
+	require.ErrorContains(t, overLimit.Validate(), "relayer can track at most")
+}
+
+// A chain is delivered to either as a destination blockchain or as an external EVM destination.
+// Configured as both, the external entry would be ignored without an error, so validation rejects
+// it, whichever encoding the destination blockchain's ID is written in.
+func TestValidateRejectsChainAsBothDestinationKinds(t *testing.T) {
+	newConfig := func(destinationBlockchainID, externalDestinationBlockchainID string) Config {
+		source := TestValidSourceBlockchainConfig
+		destination := TestValidDestinationBlockchainConfig
+		destination.BlockchainID = destinationBlockchainID
+		external := ExternalEVMDestination{
+			RPCEndpoint:             "http://test.external.network",
+			PrivateKey:              testPk2,
+			ContractAddress:         testAddress,
+			BlockchainID:            testBlockchainID,
+			SubnetID:                testSubnetID,
+			DestinationBlockchainID: externalDestinationBlockchainID,
+			TeleporterAddress:       testAddress,
+			DeliveryPrivateKey:      testPk3,
+		}
+
+		cfg := TestValidConfig
+		cfg.SourceBlockchains = []*SourceBlockchain{&source}
+		cfg.DestinationBlockchains = []*DestinationBlockchain{&destination}
+		cfg.ExternalEVMDestinations = []*ExternalEVMDestination{&external}
+		return cfg
+	}
+	const expectedError = "is also configured as a destination blockchain"
+
+	sameEncoding := newConfig(testBlockchainID, testBlockchainID)
+	require.ErrorContains(t, sameEncoding.Validate(), expectedError)
+
+	otherEncoding := newConfig(hexID(t, testBlockchainID), testBlockchainID)
+	require.ErrorContains(t, otherEncoding.Validate(), expectedError)
+
+	differentChains := newConfig(testBlockchainID, testBlockchainID2)
+	require.NoError(t, differentChains.Validate())
 }
