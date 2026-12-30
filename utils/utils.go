@@ -8,7 +8,6 @@ import (
 	"crypto/ecdsa"
 	"encoding/hex"
 	"errors"
-	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -50,33 +49,6 @@ const (
 //
 // ICM Utils
 //
-
-// CheckStakeWeightExceedsThreshold returns true if the accumulated signature weight is at
-// least [quorumNum]/[quorumDen] of [totalWeight].
-func CheckStakeWeightExceedsThreshold(
-	accumulatedSignatureWeight *big.Int,
-	totalWeight uint64,
-	quorumNumerator uint64,
-) bool {
-	if accumulatedSignatureWeight == nil {
-		return false
-	}
-	return accumulatedSignatureWeight.Cmp(RequiredSignatureWeight(totalWeight, quorumNumerator)) >= 0
-}
-
-// RequiredSignatureWeight returns the minimum signature weight that meets the
-// [quorumNumerator]/WarpQuorumDenominator threshold of [totalWeight], i.e.
-// ceil(totalWeight * quorumNumerator / WarpQuorumDenominator).
-func RequiredSignatureWeight(totalWeight, quorumNumerator uint64) *big.Int {
-	quorumDen := new(big.Int).SetUint64(warp.WarpQuorumDenominator)
-	required := new(big.Int).Mul(
-		new(big.Int).SetUint64(totalWeight),
-		new(big.Int).SetUint64(quorumNumerator),
-	)
-	// ceil(required / quorumDen) == (required + quorumDen - 1) / quorumDen
-	required.Add(required, new(big.Int).Sub(quorumDen, big.NewInt(1)))
-	return required.Quo(required, quorumDen)
-}
 
 func SignedWarpMessageToAccessList(signedMessage *avalancheWarp.Message) types.AccessList {
 	// Construct the actual transaction to broadcast on the destination chain
