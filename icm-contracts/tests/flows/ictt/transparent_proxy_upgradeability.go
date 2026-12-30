@@ -10,6 +10,8 @@ import (
 	localnetwork "github.com/ava-labs/icm-services/icm-contracts/tests/network"
 	"github.com/ava-labs/icm-services/icm-contracts/tests/utils"
 	"github.com/ava-labs/libevm/accounts/abi/bind"
+	"github.com/ava-labs/libevm/common"
+	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/crypto"
 	. "github.com/onsi/gomega"
 )
@@ -50,18 +52,11 @@ func TransparentUpgradeableProxy(
 	tokenDecimals, err := exampleERC20.Decimals(&bind.CallOpts{})
 	Expect(err).Should(BeNil())
 
-	opts, err := bind.NewKeyedTransactorWithChainID(
-		fundedKey,
-		cChainInfo.EVMChainID,
-	)
-	Expect(err).Should(BeNil())
-	implAddress, tx, _, err := erc20tokenhomeupgradeable.DeployERC20TokenHomeUpgradeable(
-		opts,
-		cChainInfo.EthClient,
-		uint8(1),
-	)
-	Expect(err).Should(BeNil())
-	utils.WaitForTransactionSuccess(ctx, cChainInfo.EthClient, tx.Hash())
+	implAddress, _ := utils.Deploy(ctx, cChainInfo.EVMTestInfo, fundedKey, func(
+		opts *bind.TransactOpts, backend bind.ContractBackend,
+	) (common.Address, *types.Transaction, *erc20tokenhomeupgradeable.ERC20TokenHomeUpgradeable, error) {
+		return erc20tokenhomeupgradeable.DeployERC20TokenHomeUpgradeable(opts, backend, uint8(1))
+	})
 
 	// Deploy a TransparentUpgradeableProxy contract on primary network for the ERC20TokenHome logic contract
 	erc20TokenHomeAddress, proxyAdmin := utils.DeployTransparentUpgradeableProxy(
@@ -73,16 +68,16 @@ func TransparentUpgradeableProxy(
 	erc20TokenHome, err := erc20tokenhome.NewERC20TokenHome(erc20TokenHomeAddress, cChainInfo.EthClient)
 	Expect(err).Should(BeNil())
 
-	tx, err = erc20TokenHome.Initialize(
-		opts,
-		teleporter.TeleporterRegistryAddress(cChainInfo.BlockchainID),
-		fundedAddress,
-		big.NewInt(1),
-		exampleERC20Address,
-		tokenDecimals,
-	)
-	Expect(err).Should(BeNil())
-	utils.WaitForTransactionSuccess(ctx, cChainInfo.EthClient, tx.Hash())
+	utils.Transact(ctx, cChainInfo.EVMTestInfo, fundedKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return erc20TokenHome.Initialize(
+			opts,
+			teleporter.TeleporterRegistryAddress(cChainInfo.BlockchainID),
+			fundedAddress,
+			big.NewInt(1),
+			exampleERC20Address,
+			tokenDecimals,
+		)
+	})
 
 	// Deploy the ERC20TokenRemote contract on L1 A
 	erc20TokenRemoteAddress, erc20TokenRemote := utils.DeployERC20TokenRemote(
@@ -167,18 +162,16 @@ func TransparentUpgradeableProxy(
 	Expect(balance).Should(Equal(transferredAmount))
 
 	// Deploy a new ERC20TokenHome logic contract on primary network
-	newLogic, tx, _, err := erc20tokenhomeupgradeable.DeployERC20TokenHomeUpgradeable(
-		opts,
-		cChainInfo.EthClient,
-		uint8(1),
-	)
-	Expect(err).Should(BeNil())
-	utils.WaitForTransactionSuccess(ctx, cChainInfo.EthClient, tx.Hash())
+	newLogic, _ := utils.Deploy(ctx, cChainInfo.EVMTestInfo, fundedKey, func(
+		opts *bind.TransactOpts, backend bind.ContractBackend,
+	) (common.Address, *types.Transaction, *erc20tokenhomeupgradeable.ERC20TokenHomeUpgradeable, error) {
+		return erc20tokenhomeupgradeable.DeployERC20TokenHomeUpgradeable(opts, backend, uint8(1))
+	})
 
 	// Upgrade the TransparentUpgradeableProxy contract to use the new logic contract
-	tx, err = proxyAdmin.UpgradeAndCall(opts, erc20TokenHomeAddress, newLogic, []byte{})
-	Expect(err).Should(BeNil())
-	utils.WaitForTransactionSuccess(ctx, cChainInfo.EthClient, tx.Hash())
+	utils.Transact(ctx, cChainInfo.EVMTestInfo, fundedKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return proxyAdmin.UpgradeAndCall(opts, erc20TokenHomeAddress, newLogic, []byte{})
+	})
 
 	// Send a transfer from L1 A back to primary network
 	utils.SendNativeTransfer(

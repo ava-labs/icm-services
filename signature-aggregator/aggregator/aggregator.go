@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/warp"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/message"
 	networkP2P "github.com/ava-labs/avalanchego/network/p2p"
@@ -154,11 +155,12 @@ func (s *SignatureAggregator) connectToQuorumValidators(
 			float64(vdrs.ConnectedWeight) /
 				float64(vdrs.ValidatorSet.TotalWeight) * 100,
 		)
-		if !utils.CheckStakeWeightExceedsThreshold(
-			big.NewInt(0).SetUint64(vdrs.ConnectedWeight),
+		if err := avalancheWarp.VerifyWeight(
+			vdrs.ConnectedWeight,
 			vdrs.ValidatorSet.TotalWeight,
 			quorumPercentage,
-		) {
+			warp.WarpQuorumDenominator,
+		); err != nil {
 			// Log details of each connected validator for troubleshooting
 			if logger.Enabled(logging.Debug) {
 				for _, nodeID := range vdrs.ConnectedNodes.List() {
@@ -173,6 +175,7 @@ func (s *SignatureAggregator) connectToQuorumValidators(
 			}
 			logger.Info(
 				"Failed to connect to a threshold of stake",
+				zap.Error(err),
 				zap.Stringer("signingSubnet", signingSubnet),
 				zap.Uint64("connectedWeight", vdrs.ConnectedWeight),
 				zap.Uint64("totalValidatorWeight", vdrs.ValidatorSet.TotalWeight),
@@ -406,8 +409,12 @@ func nodesToQuery(
 			continue
 		}
 
-		covered := weightAtLeastPercent(cumulative, totalWeight, coverageGoal)
-		tiny := !weightAtLeastPercent(v.Weight, totalWeight, minQueryWeightPercentage)
+		covered := avalancheWarp.VerifyWeight(
+			cumulative, totalWeight, coverageGoal, warp.WarpQuorumDenominator,
+		) == nil
+		tiny := avalancheWarp.VerifyWeight(
+			v.Weight, totalWeight, minQueryWeightPercentage, warp.WarpQuorumDenominator,
+		) != nil
 		if covered && tiny {
 			break
 		}
@@ -417,14 +424,6 @@ func nodesToQuery(
 		}
 	}
 	return nodes
-}
-
-// weightAtLeastPercent reports whether weight >= totalWeight * percent / 100, using big.Int
-// to avoid overflowing uint64.
-func weightAtLeastPercent(weight, totalWeight, percent uint64) bool {
-	lhs := new(big.Int).Mul(new(big.Int).SetUint64(weight), big.NewInt(100))
-	rhs := new(big.Int).Mul(new(big.Int).SetUint64(totalWeight), new(big.Int).SetUint64(percent))
-	return lhs.Cmp(rhs) >= 0
 }
 
 // sendRequest issues a single AppRequest to [queryNodes]. Response and timeout tracking is
@@ -901,12 +900,16 @@ func (s *SignatureAggregator) aggregateIfSufficientWeight(
 	quorumPercentage uint64,
 ) (*avalancheWarp.Message, error) {
 	// As soon as the signatures exceed the stake weight threshold we try to aggregate and send the transaction.
-	if !utils.CheckStakeWeightExceedsThreshold(
-		accumulatedSignatureWeight,
+	// Each canonical validator is counted at most once, so the accumulated weight never
+	// exceeds [totalWeight] and fits in a uint64.
+	if err := avalancheWarp.VerifyWeight(
+		accumulatedSignatureWeight.Uint64(),
 		totalWeight,
 		quorumPercentage,
-	) {
+		warp.WarpQuorumDenominator,
+	); err != nil {
 		// Not enough signatures, continue processing messages
+		log.Debug("Signature weight does not yet meet quorum", zap.Error(err))
 		return nil, nil
 	}
 
@@ -968,14 +971,16 @@ func pruneSignatureMapToQuorum(
 		return s.weight
 	})
 
-	requiredWeight := utils.RequiredSignatureWeight(totalWeight, quorumPercentage)
 	pruned := make(map[int][bls.SignatureLen]byte, len(signers))
-	accumulated := new(big.Int)
-	weightBuf := new(big.Int)
+	// The signers are distinct canonical validators, so their combined weight never exceeds
+	// [totalWeight] and fits in a uint64.
+	var accumulated uint64
 	for _, sgn := range signers {
 		pruned[sgn.idx] = signatureMap[sgn.idx]
-		accumulated.Add(accumulated, weightBuf.SetUint64(sgn.weight))
-		if accumulated.Cmp(requiredWeight) >= 0 {
+		accumulated += sgn.weight
+		if avalancheWarp.VerifyWeight(
+			accumulated, totalWeight, quorumPercentage, warp.WarpQuorumDenominator,
+		) == nil {
 			break
 		}
 	}

@@ -6,14 +6,14 @@ package relayer
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"time"
 
+	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/warp"
 	"github.com/ava-labs/avalanchego/utils/logging"
 	pchainapi "github.com/ava-labs/avalanchego/vms/platformvm/api"
+	avalancheWarp "github.com/ava-labs/avalanchego/vms/platformvm/warp"
 	"github.com/ava-labs/icm-services/peers"
 	"github.com/ava-labs/icm-services/relayer/config"
-	"github.com/ava-labs/icm-services/utils"
 	"go.uber.org/zap"
 	"golang.org/x/sync/errgroup"
 )
@@ -111,13 +111,15 @@ func checkSufficientConnectedStake(
 			)
 		}
 
-		if !utils.CheckStakeWeightExceedsThreshold(
-			big.NewInt(0).SetUint64(vdrs.ConnectedWeight),
+		if err := avalancheWarp.VerifyWeight(
+			vdrs.ConnectedWeight,
 			vdrs.ValidatorSet.TotalWeight,
 			maxQuorumNumerator,
-		) {
+			warp.WarpQuorumDenominator,
+		); err != nil {
 			logger.Info(
 				"Failed to connect to a threshold of stake, retrying...",
+				zap.Error(err),
 				zap.Uint64("quorumNumerator", maxQuorumNumerator),
 				zap.Uint64("connectedWeight", vdrs.ConnectedWeight),
 				zap.Uint64("totalValidatorWeight", vdrs.ValidatorSet.TotalWeight),

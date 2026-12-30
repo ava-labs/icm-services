@@ -92,11 +92,9 @@ func RelayMessageAPI(
 		receipt, err := l1BInfo.EthClient.TransactionReceipt(ctx, common.HexToHash(response.TransactionHash))
 		Expect(err).Should(BeNil())
 
-		receiveEvent, err := utils.GetEventFromLogs(
-			receipt.Logs,
-			teleporter.TeleporterMessenger(&l1BInfo).ParseReceiveCrossChainMessage,
+		receiveEvent := utils.MustContainEvent(
+			receipt, teleporter.TeleporterMessenger(&l1BInfo).ParseReceiveCrossChainMessage,
 		)
-		Expect(err).Should(BeNil())
 		Expect(ids.ID(receiveEvent.MessageID)).Should(Equal(teleporterMessageID))
 	}
 

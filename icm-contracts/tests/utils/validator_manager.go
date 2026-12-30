@@ -7,12 +7,10 @@ import (
 	"time"
 
 	evmclient "github.com/ava-labs/avalanchego/graft/subnet-evm/plugin/evm/client"
-	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/warp"
 	"github.com/ava-labs/avalanchego/graft/subnet-evm/warp/messages"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/proto/pb/platformvm"
 	"github.com/ava-labs/avalanchego/utils/units"
-	"github.com/ava-labs/avalanchego/vms/evm/predicate"
 	platformvmclient "github.com/ava-labs/avalanchego/vms/platformvm"
 	avalancheWarp "github.com/ava-labs/avalanchego/vms/platformvm/warp"
 	warpMessage "github.com/ava-labs/avalanchego/vms/platformvm/warp/message"
@@ -81,20 +79,14 @@ func DeployValidatorManager(
 	l1 testinfo.L1TestInfo,
 	proxy bool,
 ) (common.Address, *proxyadmin.ProxyAdmin) {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-
 	// Reset the global binary data for better test isolation
 	validatormanager.ValidatorManagerBin = validatormanager.ValidatorManagerMetaData.Bin
 
-	address, tx, _, err := validatormanager.DeployValidatorManager(
-		opts,
-		l1.EthClient,
-		0, // ICMInitializable.Allowed
-	)
-	Expect(err).Should(BeNil())
-
-	WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
+	address, _ := Deploy(ctx, l1.EVMTestInfo, senderKey, func(
+		opts *bind.TransactOpts, backend bind.ContractBackend,
+	) (common.Address, *types.Transaction, *validatormanager.ValidatorManager, error) {
+		return validatormanager.DeployValidatorManager(opts, backend, 0 /* ICMInitializable.Allowed */)
+	})
 
 	var proxyAdmin *proxyadmin.ProxyAdmin
 	if proxy {
@@ -117,19 +109,17 @@ func InitializeValidatorManager(
 	validatorManager *validatormanager.ValidatorManager,
 	adminAddress common.Address,
 ) {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err := validatorManager.Initialize(
-		opts,
-		validatormanager.ValidatorManagerSettings{
-			Admin:                  adminAddress,
-			SubnetID:               l1.SubnetID,
-			ChurnPeriodSeconds:     uint64(0),
-			MaximumChurnPercentage: uint8(20),
-		},
-	)
-	Expect(err).Should(BeNil())
-	WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
+	Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return validatorManager.Initialize(
+			opts,
+			validatormanager.ValidatorManagerSettings{
+				Admin:                  adminAddress,
+				SubnetID:               l1.SubnetID,
+				ChurnPeriodSeconds:     uint64(0),
+				MaximumChurnPercentage: uint8(20),
+			},
+		)
+	})
 }
 
 func DeployAndInitializeValidatorManagerSpecialization(
@@ -140,11 +130,7 @@ func DeployAndInitializeValidatorManagerSpecialization(
 	managerType ValidatorManagerConcreteType,
 	proxy bool,
 ) (common.Address, *proxyadmin.ProxyAdmin) {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-
 	var (
-		tx         *types.Transaction
 		address    common.Address
 		proxyAdmin *proxyadmin.ProxyAdmin
 	)
@@ -154,13 +140,11 @@ func DeployAndInitializeValidatorManagerSpecialization(
 		erc20tokenstakingmanager.ERC20TokenStakingManagerBin = erc20tokenstakingmanager.ERC20TokenStakingManagerMetaData.Bin
 
 		var manager *erc20tokenstakingmanager.ERC20TokenStakingManager
-		address, tx, manager, err = erc20tokenstakingmanager.DeployERC20TokenStakingManager(
-			opts,
-			l1.EthClient,
-			0, // ICMInitializable.Allowed
-		)
-		Expect(err).Should(BeNil())
-		WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
+		address, manager = Deploy(ctx, l1.EVMTestInfo, senderKey, func(
+			opts *bind.TransactOpts, backend bind.ContractBackend,
+		) (common.Address, *types.Transaction, *erc20tokenstakingmanager.ERC20TokenStakingManager, error) {
+			return erc20tokenstakingmanager.DeployERC20TokenStakingManager(opts, backend, 0 /* ICMInitializable.Allowed */)
+		})
 
 		if proxy {
 			// Overwrite the manager address with the proxy address
@@ -170,6 +154,7 @@ func DeployAndInitializeValidatorManagerSpecialization(
 				senderKey,
 				address,
 			)
+			var err error
 			manager, err = erc20tokenstakingmanager.NewERC20TokenStakingManager(address, l1.EthClient)
 			Expect(err).Should(BeNil())
 		}
@@ -182,36 +167,34 @@ func DeployAndInitializeValidatorManagerSpecialization(
 			uint64(10),
 		)
 
-		tx, err = manager.Initialize(
-			opts,
-			erc20tokenstakingmanager.StakingManagerSettings{
-				Manager:                  validatorManagerAddress,
-				MinimumStakeAmount:       big.NewInt(0).SetUint64(DefaultMinStakeAmount),
-				MaximumStakeAmount:       big.NewInt(0).SetUint64(DefaultMaxStakeAmount),
-				MinimumStakeDuration:     DefaultMinStakeDurationSeconds,
-				MinimumDelegationFeeBips: DefaultMinDelegateFeeBips,
-				MaximumStakeMultiplier:   DefaultMaxStakeMultiplier,
-				WeightToValueFactor:      big.NewInt(0).SetUint64(DefaultWeightToValueFactor),
-				RewardCalculator:         rewardCalculatorAddress,
-				UptimeBlockchainID:       l1.BlockchainID,
-			},
-			erc20Address,
-		)
-		Expect(err).Should(BeNil())
-		WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
+		Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+			return manager.Initialize(
+				opts,
+				erc20tokenstakingmanager.StakingManagerSettings{
+					Manager:                  validatorManagerAddress,
+					MinimumStakeAmount:       big.NewInt(0).SetUint64(DefaultMinStakeAmount),
+					MaximumStakeAmount:       big.NewInt(0).SetUint64(DefaultMaxStakeAmount),
+					MinimumStakeDuration:     DefaultMinStakeDurationSeconds,
+					MinimumDelegationFeeBips: DefaultMinDelegateFeeBips,
+					MaximumStakeMultiplier:   DefaultMaxStakeMultiplier,
+					WeightToValueFactor:      big.NewInt(0).SetUint64(DefaultWeightToValueFactor),
+					RewardCalculator:         rewardCalculatorAddress,
+					UptimeBlockchainID:       l1.BlockchainID,
+				},
+				erc20Address,
+			)
+		})
 	case NativeTokenStakingManager:
 		// Reset the global binary data for better test isolation
 		nativetokenstakingmanager.NativeTokenStakingManagerBin =
 			nativetokenstakingmanager.NativeTokenStakingManagerMetaData.Bin
 
 		var manager *nativetokenstakingmanager.NativeTokenStakingManager
-		address, tx, manager, err = nativetokenstakingmanager.DeployNativeTokenStakingManager(
-			opts,
-			l1.EthClient,
-			0, // ICMInitializable.Allowed
-		)
-		Expect(err).Should(BeNil())
-		WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
+		address, manager = Deploy(ctx, l1.EVMTestInfo, senderKey, func(
+			opts *bind.TransactOpts, backend bind.ContractBackend,
+		) (common.Address, *types.Transaction, *nativetokenstakingmanager.NativeTokenStakingManager, error) {
+			return nativetokenstakingmanager.DeployNativeTokenStakingManager(opts, backend, 0 /* ICMInitializable.Allowed */)
+		})
 
 		if proxy {
 			// Overwrite the manager address with the proxy address
@@ -221,6 +204,7 @@ func DeployAndInitializeValidatorManagerSpecialization(
 				senderKey,
 				address,
 			)
+			var err error
 			manager, err = nativetokenstakingmanager.NewNativeTokenStakingManager(address, l1.EthClient)
 			Expect(err).Should(BeNil())
 		}
@@ -232,35 +216,37 @@ func DeployAndInitializeValidatorManagerSpecialization(
 			uint64(10),
 		)
 
-		Expect(err).Should(BeNil())
-		tx, err = manager.Initialize(
-			opts,
-			nativetokenstakingmanager.StakingManagerSettings{
-				Manager:                  validatorManagerAddress,
-				MinimumStakeAmount:       big.NewInt(0).SetUint64(DefaultMinStakeAmount),
-				MaximumStakeAmount:       big.NewInt(0).SetUint64(DefaultMaxStakeAmount),
-				MinimumStakeDuration:     DefaultMinStakeDurationSeconds,
-				MinimumDelegationFeeBips: DefaultMinDelegateFeeBips,
-				MaximumStakeMultiplier:   DefaultMaxStakeMultiplier,
-				WeightToValueFactor:      big.NewInt(0).SetUint64(DefaultWeightToValueFactor),
-				RewardCalculator:         rewardCalculatorAddress,
-				UptimeBlockchainID:       l1.BlockchainID,
-			},
-		)
-		Expect(err).Should(BeNil())
+		Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+			return manager.Initialize(
+				opts,
+				nativetokenstakingmanager.StakingManagerSettings{
+					Manager:                  validatorManagerAddress,
+					MinimumStakeAmount:       big.NewInt(0).SetUint64(DefaultMinStakeAmount),
+					MaximumStakeAmount:       big.NewInt(0).SetUint64(DefaultMaxStakeAmount),
+					MinimumStakeDuration:     DefaultMinStakeDurationSeconds,
+					MinimumDelegationFeeBips: DefaultMinDelegateFeeBips,
+					MaximumStakeMultiplier:   DefaultMaxStakeMultiplier,
+					WeightToValueFactor:      big.NewInt(0).SetUint64(DefaultWeightToValueFactor),
+					RewardCalculator:         rewardCalculatorAddress,
+					UptimeBlockchainID:       l1.BlockchainID,
+				},
+			)
+		})
 	case PoAValidatorManager:
 		Expect(proxy).Should(BeFalse(), "PoAValidatorManager is not upgradeable")
 
 		poamanager.PoAManagerBin = poamanager.PoAManagerMetaData.Bin
 
-		address, tx, _, err = poamanager.DeployPoAManager(
-			opts,
-			l1.EthClient,
-			crypto.PubkeyToAddress(senderKey.PublicKey),
-			validatorManagerAddress,
-		)
-		Expect(err).Should(BeNil())
-		WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
+		address, _ = Deploy(ctx, l1.EVMTestInfo, senderKey, func(
+			opts *bind.TransactOpts, backend bind.ContractBackend,
+		) (common.Address, *types.Transaction, *poamanager.PoAManager, error) {
+			return poamanager.DeployPoAManager(
+				opts,
+				backend,
+				crypto.PubkeyToAddress(senderKey.PublicKey),
+				validatorManagerAddress,
+			)
+		})
 	}
 	return address, proxyAdmin
 }
@@ -271,19 +257,11 @@ func DeployExampleRewardCalculator(
 	l1 testinfo.L1TestInfo,
 	rewardBasisPoints uint64,
 ) (common.Address, *examplerewardcalculator.ExampleRewardCalculator) {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	address, tx, calculator, err := examplerewardcalculator.DeployExampleRewardCalculator(
-		opts,
-		l1.EthClient,
-		rewardBasisPoints,
-	)
-	Expect(err).Should(BeNil())
-
-	// Wait for the transaction to be mined
-	WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
-
-	return address, calculator
+	return Deploy(ctx, l1.EVMTestInfo, senderKey, func(
+		opts *bind.TransactOpts, backend bind.ContractBackend,
+	) (common.Address, *types.Transaction, *examplerewardcalculator.ExampleRewardCalculator, error) {
+		return examplerewardcalculator.DeployExampleRewardCalculator(opts, backend, rewardBasisPoints)
+	})
 }
 
 //
@@ -352,11 +330,7 @@ func InitializeValidatorSet(
 	Expect(err).Should(BeNil())
 
 	// Check that the first initial validator was registered successfully
-	initialValidatorCreatedEvent, err := GetEventFromLogs(
-		receipt.Logs,
-		manager.ParseRegisteredInitialValidator,
-	)
-	Expect(err).Should(BeNil())
+	initialValidatorCreatedEvent := MustContainEvent(receipt, manager.ParseRegisteredInitialValidator)
 	Expect(ids.NodeID(initialValidatorCreatedEvent.NodeID)).Should(Equal(nodes[0].NodeID))
 	var validationIDs []ids.ID
 	for i := range nodes {
@@ -406,29 +380,22 @@ func InitiateNativeValidatorRegistration(
 	stakingManager *nativetokenstakingmanager.NativeTokenStakingManager,
 	validatorManagerAddress common.Address,
 ) (*types.Receipt, *acp99manager.ACP99ManagerInitiatedValidatorRegistration) {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	opts.Value = stakeAmount
-
-	tx, err := stakingManager.InitiateValidatorRegistration(
-		opts,
-		node.NodeID[:],
-		node.NodePoP.PublicKey[:],
-		nativetokenstakingmanager.PChainOwner{},
-		nativetokenstakingmanager.PChainOwner{},
-		DefaultMinDelegateFeeBips,
-		DefaultMinStakeDurationSeconds,
-		common.HexToAddress(DefaultRewardRecipientAddress),
-	)
-	Expect(err).Should(BeNil())
-	receipt := WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
+	receipt := Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		opts.Value = stakeAmount
+		return stakingManager.InitiateValidatorRegistration(
+			opts,
+			node.NodeID[:],
+			node.NodePoP.PublicKey[:],
+			nativetokenstakingmanager.PChainOwner{},
+			nativetokenstakingmanager.PChainOwner{},
+			DefaultMinDelegateFeeBips,
+			DefaultMinStakeDurationSeconds,
+			common.HexToAddress(DefaultRewardRecipientAddress),
+		)
+	})
 	acp99Manager, err := acp99manager.NewACP99Manager(validatorManagerAddress, l1.EthClient)
 	Expect(err).Should(BeNil())
-	registrationInitiatedEvent, err := GetEventFromLogs(
-		receipt.Logs,
-		acp99Manager.ParseInitiatedValidatorRegistration,
-	)
-	Expect(err).Should(BeNil())
+	registrationInitiatedEvent := MustContainEvent(receipt, acp99Manager.ParseInitiatedValidatorRegistration)
 	Expect(ids.NodeID(registrationInitiatedEvent.NodeID)).Should(Equal(node.NodeID))
 	return receipt, registrationInitiatedEvent
 }
@@ -453,29 +420,22 @@ func InitiateERC20ValidatorRegistration(
 		senderKey,
 	)
 
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-
-	tx, err := stakingManager.InitiateValidatorRegistration(
-		opts,
-		node.NodeID[:],
-		node.NodePoP.PublicKey[:],
-		erc20tokenstakingmanager.PChainOwner{},
-		erc20tokenstakingmanager.PChainOwner{},
-		DefaultMinDelegateFeeBips,
-		DefaultMinStakeDurationSeconds,
-		stakeAmount,
-		common.HexToAddress(DefaultRewardRecipientAddress),
-	)
-	Expect(err).Should(BeNil())
-	receipt := WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
+	receipt := Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return stakingManager.InitiateValidatorRegistration(
+			opts,
+			node.NodeID[:],
+			node.NodePoP.PublicKey[:],
+			erc20tokenstakingmanager.PChainOwner{},
+			erc20tokenstakingmanager.PChainOwner{},
+			DefaultMinDelegateFeeBips,
+			DefaultMinStakeDurationSeconds,
+			stakeAmount,
+			common.HexToAddress(DefaultRewardRecipientAddress),
+		)
+	})
 	acp99Manager, err := acp99manager.NewACP99Manager(validatorManagerAddress, l1.EthClient)
 	Expect(err).Should(BeNil())
-	registrationInitiatedEvent, err := GetEventFromLogs(
-		receipt.Logs,
-		acp99Manager.ParseInitiatedValidatorRegistration,
-	)
-	Expect(err).Should(BeNil())
+	registrationInitiatedEvent := MustContainEvent(receipt, acp99Manager.ParseInitiatedValidatorRegistration)
 	Expect(ids.NodeID(registrationInitiatedEvent.NodeID)).Should(Equal(node.NodeID))
 	return receipt, registrationInitiatedEvent
 }
@@ -488,26 +448,19 @@ func InitiatePoAValidatorRegistration(
 	validatorManager *poamanager.PoAManager,
 	validatorManagerAddress common.Address,
 ) (*types.Receipt, *acp99manager.ACP99ManagerInitiatedValidatorRegistration) {
-	opts, err := bind.NewKeyedTransactorWithChainID(ownerKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-
-	tx, err := validatorManager.InitiateValidatorRegistration(
-		opts,
-		node.NodeID[:],
-		node.NodePoP.PublicKey[:],
-		poamanager.PChainOwner{},
-		poamanager.PChainOwner{},
-		node.Weight,
-	)
-	Expect(err).Should(BeNil())
-	receipt := WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
+	receipt := Transact(ctx, l1.EVMTestInfo, ownerKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return validatorManager.InitiateValidatorRegistration(
+			opts,
+			node.NodeID[:],
+			node.NodePoP.PublicKey[:],
+			poamanager.PChainOwner{},
+			poamanager.PChainOwner{},
+			node.Weight,
+		)
+	})
 	acp99Manager, err := acp99manager.NewACP99Manager(validatorManagerAddress, l1.EthClient)
 	Expect(err).Should(BeNil())
-	registrationInitiatedEvent, err := GetEventFromLogs(
-		receipt.Logs,
-		acp99Manager.ParseInitiatedValidatorRegistration,
-	)
-	Expect(err).Should(BeNil())
+	registrationInitiatedEvent := MustContainEvent(receipt, acp99Manager.ParseInitiatedValidatorRegistration)
 	Expect(ids.NodeID(registrationInitiatedEvent.NodeID)).Should(Equal(node.NodeID))
 	return receipt, registrationInitiatedEvent
 }
@@ -542,27 +495,16 @@ func CallWarpReceiver(
 	contract common.Address,
 	signedMessageBytes []byte,
 ) *types.Receipt {
-	gasFeeCap, gasTipCap, nonce := CalculateTxParams(ctx, l1.EthClient, PrivateKeyToAddress(senderKey))
-
-	registrationTx := types.NewTx(&types.DynamicFeeTx{
-		ChainID:   l1.EVMChainID,
-		Nonce:     nonce,
-		To:        &contract,
-		Gas:       2_000_000,
-		GasFeeCap: gasFeeCap,
-		GasTipCap: gasTipCap,
-		Value:     common.Big0,
-		Data:      callData,
-		AccessList: types.AccessList{
-			{
-				Address:     warp.ContractAddress,
-				StorageKeys: predicate.New(signedMessageBytes),
-			},
-		},
-	})
-
-	signedRegistrationTx := SignTransaction(registrationTx, senderKey, l1.EVMChainID)
-	return SendTransactionAndWaitForSuccess(ctx, l1.EthClient, signedRegistrationTx)
+	signedTx := CreatePredicateTransaction(
+		ctx,
+		l1.EVMTestInfo,
+		senderKey,
+		contract,
+		2_000_000,
+		callData,
+		signedMessageBytes,
+	)
+	return SendTransactionAndWaitForSuccess(ctx, l1.EthClient, signedTx)
 }
 
 func InitiateAndCompleteNativeValidatorRegistration(
@@ -631,11 +573,7 @@ func InitiateAndCompleteNativeValidatorRegistration(
 	// Check that the validator is registered in the staking contract
 	acp99Manager, err := acp99manager.NewACP99Manager(validatorManagerAddress, l1Info.EthClient)
 	Expect(err).Should(BeNil())
-	registrationEvent, err := GetEventFromLogs(
-		receipt.Logs,
-		acp99Manager.ParseCompletedValidatorRegistration,
-	)
-	Expect(err).Should(BeNil())
+	registrationEvent := MustContainEvent(receipt, acp99Manager.ParseCompletedValidatorRegistration)
 	Expect(registrationEvent.ValidationID[:]).Should(Equal(validationID[:]))
 
 	return registrationInitiatedEvent
@@ -711,11 +649,7 @@ func InitiateAndCompleteERC20ValidatorRegistration(
 	// Check that the validator is registered in the staking contract
 	acp99Manager, err := acp99manager.NewACP99Manager(validatorManagerAddress, l1Info.EthClient)
 	Expect(err).Should(BeNil())
-	registrationEvent, err := GetEventFromLogs(
-		receipt.Logs,
-		acp99Manager.ParseCompletedValidatorRegistration,
-	)
-	Expect(err).Should(BeNil())
+	registrationEvent := MustContainEvent(receipt, acp99Manager.ParseCompletedValidatorRegistration)
 	Expect(registrationEvent.ValidationID[:]).Should(Equal(validationID[:]))
 
 	return registrationInitiatedEvent
@@ -781,11 +715,7 @@ func InitiateAndCompletePoAValidatorRegistration(
 	// Check that the validator is registered in the staking contract
 	acp99Manager, err := acp99manager.NewACP99Manager(validatorManagerAddress, l1Info.EthClient)
 	Expect(err).Should(BeNil())
-	registrationEvent, err := GetEventFromLogs(
-		receipt.Logs,
-		acp99Manager.ParseCompletedValidatorRegistration,
-	)
-	Expect(err).Should(BeNil())
+	registrationEvent := MustContainEvent(receipt, acp99Manager.ParseCompletedValidatorRegistration)
 	Expect(registrationEvent.ValidationID[:]).Should(Equal(validationID[:]))
 
 	return registrationInitiatedEvent
@@ -798,16 +728,9 @@ func ForceInitiateEndPoSValidation(
 	stakingManager *istakingmanager.IStakingManager,
 	validationID ids.ID,
 ) *types.Receipt {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err := stakingManager.ForceInitiateValidatorRemoval(
-		opts,
-		validationID,
-		false,
-		0,
-	)
-	Expect(err).Should(BeNil())
-	return WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
+	return Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return stakingManager.ForceInitiateValidatorRemoval(opts, validationID, false, 0)
+	})
 }
 
 func ConstructUptimeProofMessage(
@@ -878,14 +801,9 @@ func InitiateEndPoAValidation(
 	validatorManager *poamanager.PoAManager,
 	validationID ids.ID,
 ) *types.Receipt {
-	opts, err := bind.NewKeyedTransactorWithChainID(ownerKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err := validatorManager.InitiateValidatorRemoval(
-		opts,
-		validationID,
-	)
-	Expect(err).Should(BeNil())
-	return WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
+	return Transact(ctx, l1.EVMTestInfo, ownerKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return validatorManager.InitiateValidatorRemoval(opts, validationID)
+	})
 }
 
 func CompleteEndPoAValidation(
@@ -949,22 +867,15 @@ func InitiateERC20DelegatorRegistration(
 		senderKey,
 	)
 
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-
-	tx, err := stakingManager.InitiateDelegatorRegistration(
-		opts,
-		validationID,
-		delegationAmount,
-		common.HexToAddress(DefaultRewardRecipientAddress),
-	)
-	Expect(err).Should(BeNil())
-	receipt := WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
-	_, err = GetEventFromLogs(
-		receipt.Logs,
-		stakingManager.ParseInitiatedDelegatorRegistration,
-	)
-	Expect(err).Should(BeNil())
+	receipt := Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return stakingManager.InitiateDelegatorRegistration(
+			opts,
+			validationID,
+			delegationAmount,
+			common.HexToAddress(DefaultRewardRecipientAddress),
+		)
+	})
+	MustContainEvent(receipt, stakingManager.ParseInitiatedDelegatorRegistration)
 	return receipt
 }
 
@@ -976,22 +887,15 @@ func InitiateNativeDelegatorRegistration(
 	delegationAmount *big.Int,
 	stakingManager *nativetokenstakingmanager.NativeTokenStakingManager,
 ) *types.Receipt {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	opts.Value = delegationAmount
-
-	tx, err := stakingManager.InitiateDelegatorRegistration(
-		opts,
-		validationID,
-		common.HexToAddress(DefaultRewardRecipientAddress),
-	)
-	Expect(err).Should(BeNil())
-	receipt := WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
-	_, err = GetEventFromLogs(
-		receipt.Logs,
-		stakingManager.ParseInitiatedDelegatorRegistration,
-	)
-	Expect(err).Should(BeNil())
+	receipt := Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		opts.Value = delegationAmount
+		return stakingManager.InitiateDelegatorRegistration(
+			opts,
+			validationID,
+			common.HexToAddress(DefaultRewardRecipientAddress),
+		)
+	})
+	MustContainEvent(receipt, stakingManager.ParseInitiatedDelegatorRegistration)
 	return receipt
 }
 
@@ -1027,16 +931,9 @@ func InitiateDelegatorRemoval(
 	stakingManager, err := istakingmanager.NewIStakingManager(stakingManagerAddress, l1.EthClient)
 	Expect(err).Should(BeNil())
 	WaitMinStakeDuration(ctx, l1, senderKey)
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err := stakingManager.ForceInitiateDelegatorRemoval(
-		opts,
-		delegationID,
-		false,
-		0,
-	)
-	Expect(err).Should(BeNil())
-	return WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
+	return Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return stakingManager.ForceInitiateDelegatorRemoval(opts, delegationID, false, 0)
+	})
 }
 
 func CompleteDelegatorRemoval(
@@ -1081,11 +978,7 @@ func CompleteDelegatorRegistrationOnPChain(
 ) ids.ID {
 	stakingManager, err := istakingmanager.NewIStakingManager(stakingManagerAddress, l1Info.EthClient)
 	Expect(err).Should(BeNil())
-	initRegistrationEvent, err := GetEventFromLogs(
-		initiateReceipt.Logs,
-		stakingManager.ParseInitiatedDelegatorRegistration,
-	)
-	Expect(err).Should(BeNil())
+	initRegistrationEvent := MustContainEvent(initiateReceipt, stakingManager.ParseInitiatedDelegatorRegistration)
 	delegationID := ids.ID(initRegistrationEvent.DelegationID)
 
 	// Construct an L1ValidatorWeightMessage Warp message from the P-Chain
@@ -1113,11 +1006,7 @@ func CompleteDelegatorRegistrationOnPChain(
 		registrationSignedMessage,
 	)
 	// Check that the delegator is registered in the staking contract
-	registrationEvent, err := GetEventFromLogs(
-		receipt.Logs,
-		stakingManager.ParseCompletedDelegatorRegistration,
-	)
-	Expect(err).Should(BeNil())
+	registrationEvent := MustContainEvent(receipt, stakingManager.ParseCompletedDelegatorRegistration)
 	Expect(registrationEvent.ValidationID[:]).Should(Equal(validationID[:]))
 	Expect(registrationEvent.DelegationID[:]).Should(Equal(delegationID[:]))
 	return delegationID
@@ -1150,11 +1039,7 @@ func InitiateAndCompleteDelegatorRemoval(
 		stakingManagerAddress,
 		delegationID,
 	)
-	delegatorRemovalEvent, err := GetEventFromLogs(
-		receipt.Logs,
-		stakingManager.ParseInitiatedDelegatorRemoval,
-	)
-	Expect(err).Should(BeNil())
+	delegatorRemovalEvent := MustContainEvent(receipt, stakingManager.ParseInitiatedDelegatorRemoval)
 	Expect(delegatorRemovalEvent.ValidationID[:]).Should(Equal(validationID[:]))
 	Expect(delegatorRemovalEvent.DelegationID[:]).Should(Equal(delegationID[:]))
 
@@ -1184,11 +1069,7 @@ func InitiateAndCompleteDelegatorRemoval(
 	)
 
 	// Check that the delegator has been delisted from the staking contract
-	removalEvent, err := GetEventFromLogs(
-		receipt.Logs,
-		stakingManager.ParseCompletedDelegatorRemoval,
-	)
-	Expect(err).Should(BeNil())
+	removalEvent := MustContainEvent(receipt, stakingManager.ParseCompletedDelegatorRemoval)
 	Expect(removalEvent.ValidationID[:]).Should(Equal(validationID[:]))
 	Expect(removalEvent.DelegationID[:]).Should(Equal(delegationID[:]))
 }
@@ -1261,11 +1142,7 @@ func InitiateAndCompleteEndInitialPoSValidation(
 	)
 	acp99Manager, err := acp99manager.NewACP99Manager(validatorManagerAddress, l1Info.EthClient)
 	Expect(err).Should(BeNil())
-	validatorRemovalEvent, err := GetEventFromLogs(
-		receipt.Logs,
-		acp99Manager.ParseInitiatedValidatorRemoval,
-	)
-	Expect(err).Should(BeNil())
+	validatorRemovalEvent := MustContainEvent(receipt, acp99Manager.ParseInitiatedValidatorRemoval)
 	Expect(validatorRemovalEvent.ValidationID[:]).Should(Equal(validationID[:]))
 	Expect(validatorRemovalEvent.Weight).Should(Equal(weight))
 
@@ -1308,11 +1185,7 @@ func InitiateAndCompleteEndInitialPoSValidation(
 	)
 
 	// Check that the validator is has been delisted from the staking contract
-	validationEndedEvent, err := GetEventFromLogs(
-		receipt.Logs,
-		acp99Manager.ParseCompletedValidatorRemoval,
-	)
-	Expect(err).Should(BeNil())
+	validationEndedEvent := MustContainEvent(receipt, acp99Manager.ParseCompletedValidatorRemoval)
 	Expect(validationEndedEvent.ValidationID[:]).Should(Equal(validationID[:]))
 }
 
@@ -1453,11 +1326,7 @@ func InitiateAndCompleteEndPoSValidation(
 
 	acp99Manager, err := acp99manager.NewACP99Manager(validatorManagerAddress, l1Info.EthClient)
 	Expect(err).Should(BeNil())
-	validatorRemovalEvent, err := GetEventFromLogs(
-		receipt.Logs,
-		acp99Manager.ParseInitiatedValidatorRemoval,
-	)
-	Expect(err).Should(BeNil())
+	validatorRemovalEvent := MustContainEvent(receipt, acp99Manager.ParseInitiatedValidatorRemoval)
 	Expect(validatorRemovalEvent.ValidationID[:]).Should(Equal(validationID[:]))
 	Expect(validatorRemovalEvent.Weight).Should(Equal(node.Weight))
 
@@ -1500,11 +1369,7 @@ func InitiateAndCompleteEndPoSValidation(
 	)
 
 	// Check that the validator is has been delisted from the staking contract
-	registrationEvent, err := GetEventFromLogs(
-		receipt.Logs,
-		acp99Manager.ParseCompletedValidatorRemoval,
-	)
-	Expect(err).Should(BeNil())
+	registrationEvent := MustContainEvent(receipt, acp99Manager.ParseCompletedValidatorRemoval)
 	Expect(registrationEvent.ValidationID[:]).Should(Equal(validationID[:]))
 }
 
@@ -1534,11 +1399,7 @@ func InitiateAndCompleteEndInitialPoAValidation(
 	)
 	acp99Manager, err := acp99manager.NewACP99Manager(validatorManagerAddress, l1Info.EthClient)
 	Expect(err).Should(BeNil())
-	validatorRemovalEvent, err := GetEventFromLogs(
-		receipt.Logs,
-		acp99Manager.ParseInitiatedValidatorRemoval,
-	)
-	Expect(err).Should(BeNil())
+	validatorRemovalEvent := MustContainEvent(receipt, acp99Manager.ParseInitiatedValidatorRemoval)
 	Expect(validatorRemovalEvent.ValidationID[:]).Should(Equal(validationID[:]))
 	Expect(validatorRemovalEvent.Weight).Should(Equal(weight))
 
@@ -1581,11 +1442,7 @@ func InitiateAndCompleteEndInitialPoAValidation(
 	)
 
 	// Check that the validator is has been delisted from the staking contract
-	validationEndedEvent, err := GetEventFromLogs(
-		receipt.Logs,
-		acp99Manager.ParseCompletedValidatorRemoval,
-	)
-	Expect(err).Should(BeNil())
+	validationEndedEvent := MustContainEvent(receipt, acp99Manager.ParseCompletedValidatorRemoval)
 	Expect(validationEndedEvent.ValidationID[:]).Should(Equal(validationID[:]))
 }
 

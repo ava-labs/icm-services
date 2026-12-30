@@ -362,8 +362,7 @@ func (r *merkleMessageRoute) relayMessage(ctx context.Context, message []byte) {
 	Expect(err).Should(BeNil())
 	receipt := utils.WaitForTransactionSuccess(ctx, r.l1Info.EthClient, tx.Hash())
 
-	sendEvent, err := utils.GetEventFromLogs(receipt.Logs, r.l1Teleporter.ParseSendCrossChainMessage)
-	Expect(err).Should(BeNil())
+	sendEvent := utils.MustContainEvent(receipt, r.l1Teleporter.ParseSendCrossChainMessage)
 	Expect(sendEvent.DestinationBlockchainID[:]).Should(Equal(r.ethBlockchainID[:]))
 
 	messageID, err := teleporterUtils.CalculateMessageID(

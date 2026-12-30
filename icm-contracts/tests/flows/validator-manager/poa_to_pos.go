@@ -14,6 +14,7 @@ import (
 	localnetwork "github.com/ava-labs/icm-services/icm-contracts/tests/network"
 	"github.com/ava-labs/icm-services/icm-contracts/tests/utils"
 	"github.com/ava-labs/libevm/accounts/abi/bind"
+	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/crypto"
 	. "github.com/onsi/gomega"
 )
@@ -166,11 +167,9 @@ func PoAMigrationToPoS(ctx context.Context, network *localnetwork.LocalAvalanche
 	Expect(err).Should(BeNil())
 
 	// Transfer ownership from PoA -> the new staking manager
-	opts, err = bind.NewKeyedTransactorWithChainID(ownerKey, l1AInfo.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err := poaManager.TransferValidatorManagerOwnership(opts, stakingManagerAddress)
-	Expect(err).Should(BeNil())
-	utils.WaitForTransactionSuccess(ctx, l1AInfo.EthClient, tx.Hash())
+	utils.Transact(ctx, l1AInfo.EVMTestInfo, ownerKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return poaManager.TransferValidatorManagerOwnership(opts, stakingManagerAddress)
+	})
 
 	// Check that previous validator is still registered
 	validationID, err := validatorManager.GetNodeValidationID(&bind.CallOpts{}, poaNodeID)
