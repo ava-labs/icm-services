@@ -64,7 +64,9 @@ jobs:
       # Every push to main runs every suite. On pull requests the contract suites run when
       # contracts changed and the services suite runs when services changed. Each entry
       # becomes one job in the e2e matrix below; "name" is the job name shown in checks and
-      # "geth" marks suites that need a local Ethereum node.
+      # "geth" marks jobs that need a local Ethereum node. The services suite is the longest,
+      # so it runs as two jobs: "labels" is a Ginkgo label filter that gives one job the specs
+      # that use a local Ethereum node and the other job the rest.
       - name: Select suites to run
         id: suites
         env:
@@ -84,7 +86,8 @@ jobs:
           fi
           if [[ "$RUN_SERVICES" == "true" ]]; then
             suites=$(jq -c '. + [
-              {"name": "ICM Services E2E Tests", "component": "services", "geth": true}
+              {"name": "ICM Services E2E Tests (Avalanche)", "component": "services", "labels": "Avalanche"},
+              {"name": "ICM Services E2E Tests (Ethereum)",  "component": "services", "labels": "Ethereum", "geth": true}
             ]' <<< "$suites")
           fi
           echo "Selected suites: $suites"
@@ -166,6 +169,7 @@ jobs:
         # Forge installs to BASE_DIR, but updates the PATH definition in $HOME/.bashrc
         env:
           COMPONENT: ${{ matrix.component }}
+          GINKGO_LABEL_FILTER: ${{ matrix.labels }}
         run: |
           export PATH=$PATH:$HOME/.foundry/bin:$HOME/.local/bin
           export PATH="$PATH:$GOPATH/bin"
