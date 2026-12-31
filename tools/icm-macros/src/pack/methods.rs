@@ -57,16 +57,16 @@ fn length_guard(fn_name: &str, field_name: &str, len_expr: &str, expr: &str) -> 
 }
 
 /// Emits a `require` asserting that `len_expr` fits in the prefix type `length_type`, so that
-/// the cast in [`length_cast`] does not truncate it. Only a type narrower than 256 bits can
-/// overflow, so the default `uint256` gets no check. An `intN` prefix must also stay within the
-/// positive range of `intN`, because a larger value would wrap to a negative one.
+/// the cast in [`length_cast`] does not truncate it or wrap it to a negative value. Only the
+/// default `uint256` prefix needs no check. An `intN` prefix, including `int256`, must stay within
+/// the positive range of `intN`, because a larger value would wrap to a negative one.
 fn length_bound_guard(
     fn_name: &str,
     field_name: &str,
     len_expr: &str,
     length_type: LengthType,
 ) -> String {
-    if length_type.byte_width() >= 32 {
+    if length_type == LengthType::Uint(32) {
         return String::new();
     }
     let ty = length_type.name();
@@ -409,14 +409,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_length_is_not_checked() {
+    fn only_uint256_length_is_not_checked() {
         assert_eq!(
             length_bound_guard("packFoo", "data", "data.length", LengthType::Uint(32)),
             ""
         );
         assert_eq!(
             length_bound_guard("packFoo", "data", "data.length", LengthType::Int(32)),
-            ""
+            "\nrequire(data.length <= uint256(type(int256).max), \"packFoo: data length exceeds int256\");"
         );
     }
 
