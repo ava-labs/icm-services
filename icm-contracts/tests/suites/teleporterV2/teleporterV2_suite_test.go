@@ -189,6 +189,8 @@ var _ = ginkgo.Describe("[ICTT Teleporter V2 integration tests]", func() {
 	ginkgo.It("Transfer an ERC20 token between two L1s",
 		ginkgo.Label(icttLabel, erc20TokenHomeLabel, erc20TokenRemoteLabel),
 		func(ctx context.Context) {
-			icttFlows.ERC20TokenHomeERC20TokenRemote(ctx, localNetworkInstance, teleporterInfo)
+			icttFlows.TokenTransfer(
+				ctx, localNetworkInstance, teleporterInfo, icttFlows.ERC20Token, icttFlows.ERC20Token,
+			)
 		})
 })

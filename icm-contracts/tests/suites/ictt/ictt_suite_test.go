@@ -150,42 +150,58 @@ var _ = ginkgo.Describe("[ICTT integration tests]", func() {
 	ginkgo.It("Transfer an ERC20 token between two L1s",
 		ginkgo.Label(icttLabel, erc20TokenHomeLabel, erc20TokenRemoteLabel),
 		func(ctx context.Context) {
-			icttFlows.ERC20TokenHomeERC20TokenRemote(ctx, localNetworkInstance, teleporterInfo)
+			icttFlows.TokenTransfer(
+				ctx, localNetworkInstance, teleporterInfo, icttFlows.ERC20Token, icttFlows.ERC20Token,
+			)
 		})
 	ginkgo.It("Transfer a native token to an ERC20 token",
 		ginkgo.Label(icttLabel, nativeTokenHomeLabel, erc20TokenRemoteLabel),
 		func(ctx context.Context) {
-			icttFlows.NativeTokenHomeERC20TokenRemote(ctx, localNetworkInstance, teleporterInfo)
+			icttFlows.TokenTransfer(
+				ctx, localNetworkInstance, teleporterInfo, icttFlows.NativeToken, icttFlows.ERC20Token,
+			)
 		})
 	ginkgo.It("Transfer a native token to a native token",
 		ginkgo.Label(icttLabel, nativeTokenHomeLabel, nativeTokenRemoteLabel),
 		func(ctx context.Context) {
-			icttFlows.NativeTokenHomeNativeDestination(ctx, localNetworkInstance, teleporterInfo)
+			icttFlows.TokenTransfer(
+				ctx, localNetworkInstance, teleporterInfo, icttFlows.NativeToken, icttFlows.NativeToken,
+			)
 		})
 	ginkgo.It("Transfer an ERC20 token with ERC20TokenHome multi-hop",
 		ginkgo.Label(icttLabel, erc20TokenHomeLabel, erc20TokenRemoteLabel, multiHopLabel),
 		func(ctx context.Context) {
-			icttFlows.ERC20TokenHomeERC20TokenRemoteMultiHop(ctx, localNetworkInstance, teleporterInfo)
+			icttFlows.TokenTransferMultiHop(
+				ctx, localNetworkInstance, teleporterInfo, icttFlows.ERC20Token, icttFlows.ERC20Token,
+			)
 		})
 	ginkgo.It("Transfer a native token with NativeTokenHome multi-hop",
 		ginkgo.Label(icttLabel, nativeTokenHomeLabel, erc20TokenRemoteLabel, multiHopLabel),
 		func(ctx context.Context) {
-			icttFlows.NativeTokenHomeERC20TokenRemoteMultiHop(ctx, localNetworkInstance, teleporterInfo)
+			icttFlows.TokenTransferMultiHop(
+				ctx, localNetworkInstance, teleporterInfo, icttFlows.NativeToken, icttFlows.ERC20Token,
+			)
 		})
 	ginkgo.It("Transfer an ERC20 token to a native token",
 		ginkgo.Label(icttLabel, erc20TokenHomeLabel, nativeTokenRemoteLabel),
 		func(ctx context.Context) {
-			icttFlows.ERC20TokenHomeNativeTokenRemote(ctx, localNetworkInstance, teleporterInfo)
+			icttFlows.TokenTransfer(
+				ctx, localNetworkInstance, teleporterInfo, icttFlows.ERC20Token, icttFlows.NativeToken,
+			)
 		})
 	ginkgo.It("Transfer a native token with ERC20TokenHome multi-hop",
 		ginkgo.Label(icttLabel, erc20TokenHomeLabel, nativeTokenRemoteLabel, multiHopLabel),
 		func(ctx context.Context) {
-			icttFlows.ERC20TokenHomeNativeTokenRemoteMultiHop(ctx, localNetworkInstance, teleporterInfo)
+			icttFlows.TokenTransferMultiHop(
+				ctx, localNetworkInstance, teleporterInfo, icttFlows.ERC20Token, icttFlows.NativeToken,
+			)
 		})
 	ginkgo.It("Transfer a native token to a native token multi-hop",
 		ginkgo.Label(icttLabel, nativeTokenHomeLabel, nativeTokenRemoteLabel, multiHopLabel),
 		func(ctx context.Context) {
-			icttFlows.NativeTokenHomeNativeTokenRemoteMultiHop(ctx, localNetworkInstance, teleporterInfo)
+			icttFlows.TokenTransferMultiHop(
+				ctx, localNetworkInstance, teleporterInfo, icttFlows.NativeToken, icttFlows.NativeToken,
+			)
 		})
 	ginkgo.It("Transfer an ERC20 token using sendAndCall",
 		ginkgo.Label(icttLabel, erc20TokenHomeLabel, erc20TokenRemoteLabel, sendAndCallLabel),
