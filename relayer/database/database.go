@@ -15,30 +15,22 @@ import (
 )
 
 var (
+	// ErrKeyNotFound is returned when no height is stored for a relayer ID.
 	ErrKeyNotFound              = errors.New("key not found")
-	ErrRelayerIDNotFound        = errors.New("no database entry for relayer id")
 	ErrDatabaseMisconfiguration = errors.New("database misconfiguration")
 )
 
-const (
-	LatestProcessedBlockKey DataKey = iota
-)
+// latestProcessedBlockKey is the key the latest processed block height is stored under, in each
+// relayer ID's state.
+const latestProcessedBlockKey = "latestProcessedBlock"
 
-type DataKey int
-
-func (k DataKey) String() string {
-	switch k {
-	case LatestProcessedBlockKey:
-		return "latestProcessedBlock"
-	}
-	return "unknown"
-}
-
-// RelayerDatabase is a key-value store for relayer state, with each relayerID maintaining its own state.
+// RelayerDatabase stores the latest processed block height of each relayer ID.
 // Implementations should be thread-safe.
 type RelayerDatabase interface {
-	Get(relayerID common.Hash, key DataKey) ([]byte, error)
-	Put(relayerID common.Hash, key DataKey, value []byte) error
+	// GetLatestProcessedBlockHeight returns the height stored for [relayerID], or
+	// [ErrKeyNotFound] if there is none.
+	GetLatestProcessedBlockHeight(relayerID common.Hash) (uint64, error)
+	PutLatestProcessedBlockHeight(relayerID common.Hash, height uint64) error
 	Close() error
 }
 

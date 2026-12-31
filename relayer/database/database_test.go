@@ -8,39 +8,10 @@ import (
 	"github.com/ava-labs/avalanchego/utils/set"
 	"github.com/ava-labs/icm-services/relayer/config"
 	"github.com/ava-labs/libevm/common"
-	"github.com/pkg/errors"
 	"github.com/stretchr/testify/require"
 )
 
 var testingProtocolAddress = common.HexToAddress("0xd81545385803bCD83bd59f58Ba2d2c0562387F83")
-
-func TestIsKeyNotFoundError(t *testing.T) {
-	testCases := []struct {
-		name     string
-		err      error
-		expected bool
-	}{
-		{
-			name:     "key not found error",
-			err:      ErrKeyNotFound,
-			expected: true,
-		},
-		{
-			name:     "relayer key not found error",
-			err:      ErrRelayerIDNotFound,
-			expected: true,
-		},
-		{
-			name:     "unknown error",
-			err:      errors.New("unknown error"),
-			expected: false,
-		},
-	}
-	for _, testCase := range testCases {
-		result := IsKeyNotFoundError(testCase.err)
-		require.Equal(t, testCase.expected, result, testCase.name)
-	}
-}
 
 func TestCalculateRelayerID(t *testing.T) {
 	id1, _ := ids.FromString("S4mMqUXe7vHsGiRAma6bv3CKnyaLssyAxmQ2KvFpX1KEvfFCD")

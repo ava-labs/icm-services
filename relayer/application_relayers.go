@@ -110,20 +110,20 @@ func createApplicationRelayersForSourceChain(
 				zap.Stringer("originSenderAddress", relayerID.OriginSenderAddress),
 				zap.Stringer("destinationAddress", relayerID.DestinationAddress),
 			)
+			storedHeight, found, err := checkpoint.StoredHeight(db, relayerID)
+			if err != nil {
+				log.Error("Failed to get latest processed block height", zap.Error(err))
+				return nil, 0, fmt.Errorf("failed to get the latest processed block height: %w", err)
+			}
 			// Calculate the catch-up starting block height, and update the min height if necessary
 			if cfg.ProcessMissedBlocks {
-				var err error
-				height, err = database.CalculateStartingBlockHeight(
+				height = checkpoint.StartingHeight(
 					log,
-					db,
-					relayerID,
+					storedHeight,
+					found,
 					sourceBlockchain.ProcessHistoricalBlocksFromHeight,
 					currentHeight,
 				)
-				if err != nil {
-					log.Error("Failed to calculate starting block height", zap.Error(err))
-					return nil, 0, err
-				}
 
 				// Update the min height. This is the height that the listener will start processing from
 				if protocol.HasListener() && (minHeight == 0 || height < minHeight) {
@@ -131,18 +131,16 @@ func createApplicationRelayersForSourceChain(
 				}
 			}
 
-			checkpointManager, err := checkpoint.NewCheckpointManager(
+			// The checkpoint starts from the stored height if that is ahead of the starting height,
+			// so that it never moves backwards.
+			checkpointManager := checkpoint.NewCheckpointManager(
 				log,
 				deps.CheckpointMetrics,
 				db,
 				deps.Ticker.Subscribe(),
 				relayerID,
-				height,
+				max(storedHeight, height),
 			)
-			if err != nil {
-				log.Error("Failed to create checkpoint manager", zap.Error(err))
-				return nil, 0, err
-			}
 
 			applicationRelayer, err := NewApplicationRelayer(
 				log,

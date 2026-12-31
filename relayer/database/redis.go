@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"strings"
+	"strconv"
 
 	"github.com/ava-labs/avalanchego/utils/logging"
 	"github.com/ava-labs/libevm/common"
@@ -72,32 +72,32 @@ func redactURLError(err error) error {
 	return err
 }
 
-func (r *RedisDatabase) Get(relayerID common.Hash, key DataKey) ([]byte, error) {
+func (r *RedisDatabase) GetLatestProcessedBlockHeight(relayerID common.Hash) (uint64, error) {
 	ctx := context.Background()
-	compositeKey := constructCompositeKey(relayerID, key)
-	val, err := r.client.Get(ctx, compositeKey).Result()
+	key := latestProcessedBlockRedisKey(relayerID)
+	val, err := r.client.Get(ctx, key).Result()
 	if err != nil {
 		r.logger.Debug("Error retrieving key from Redis",
-			zap.String("key", compositeKey),
+			zap.String("key", key),
 			zap.Error(err),
 		)
 		if err == redis.Nil {
-			return nil, ErrKeyNotFound
+			return 0, ErrKeyNotFound
 		}
-		return nil, err
+		return 0, err
 	}
-	return []byte(val), nil
+	return strconv.ParseUint(val, 10, 64)
 }
 
-func (r *RedisDatabase) Put(relayerID common.Hash, key DataKey, value []byte) error {
+func (r *RedisDatabase) PutLatestProcessedBlockHeight(relayerID common.Hash, height uint64) error {
 	ctx := context.Background()
-	compositeKey := constructCompositeKey(relayerID, key)
+	key := latestProcessedBlockRedisKey(relayerID)
 
 	// Persistently store the value in Redis
-	err := r.client.Set(ctx, compositeKey, value, 0).Err()
+	err := r.client.Set(ctx, key, strconv.FormatUint(height, 10), 0).Err()
 	if err != nil {
 		r.logger.Error("Error storing key in Redis",
-			zap.String("key", compositeKey),
+			zap.String("key", key),
 			zap.Error(err),
 		)
 		return err
@@ -109,7 +109,7 @@ func (r *RedisDatabase) Close() error {
 	return r.client.Close()
 }
 
-func constructCompositeKey(relayerID common.Hash, key DataKey) string {
-	const keyDelimiter = "-"
-	return strings.Join([]string{relayerID.Hex(), key.String()}, keyDelimiter)
+// latestProcessedBlockRedisKey is the Redis key the height of [relayerID] is stored under.
+func latestProcessedBlockRedisKey(relayerID common.Hash) string {
+	return relayerID.Hex() + "-" + latestProcessedBlockKey
 }

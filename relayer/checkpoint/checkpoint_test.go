@@ -2,7 +2,6 @@ package checkpoint
 
 import (
 	"container/heap"
-	"strconv"
 	"testing"
 
 	"github.com/ava-labs/avalanchego/utils/logging"
@@ -101,7 +100,6 @@ func TestStageCommittedHeights(t *testing.T) {
 		},
 	}
 	db := mock_database.NewMockRelayerDatabase(gomock.NewController(t))
-	db.EXPECT().Get(gomock.Any(), gomock.Any()).Return([]byte(strconv.FormatUint(0, 10)), nil).AnyTimes()
 	for _, test := range testCases {
 		t.Run(test.name, func(t *testing.T) {
 			id := database.RelayerID{
@@ -109,8 +107,7 @@ func TestStageCommittedHeights(t *testing.T) {
 			}
 			registry := prometheus.NewRegistry()
 			metrics := NewCheckpointManagerMetrics(registry)
-			cm, err := NewCheckpointManager(logging.NoLog{}, metrics, db, nil, id, test.currentMaxHeight)
-			require.NoError(t, err)
+			cm := NewCheckpointManager(logging.NoLog{}, metrics, db, nil, id, test.currentMaxHeight)
 			pending := test.pendingRanges
 			if pending == nil {
 				pending = blockRangeHeap{}

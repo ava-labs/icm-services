@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 
 	"github.com/ava-labs/avalanchego/utils/logging"
@@ -79,11 +80,12 @@ func NewJSONFileStorage(logger logging.Logger, dir string, relayerIDs []RelayerI
 	return storage, nil
 }
 
-// Get the latest chain state from the JSON database, and retrieve the value from the key
-func (s *JSONFileStorage) Get(relayerID common.Hash, dataKey DataKey) ([]byte, error) {
+// GetLatestProcessedBlockHeight reads the latest chain state from the JSON database, and
+// retrieves the height from it.
+func (s *JSONFileStorage) GetLatestProcessedBlockHeight(relayerID common.Hash) (uint64, error) {
 	mutex, ok := s.mutexes[relayerID]
 	if !ok {
-		return nil, errors.Wrap(
+		return 0, errors.Wrap(
 			ErrDatabaseMisconfiguration,
 			fmt.Sprintf("database not configured for key %s", relayerID.String()),
 		)
@@ -91,20 +93,16 @@ func (s *JSONFileStorage) Get(relayerID common.Hash, dataKey DataKey) ([]byte, e
 
 	mutex.RLock()
 	defer mutex.RUnlock()
-	currentState, fileExists, err := s.getCurrentState(relayerID)
+	currentState, _, err := s.getCurrentState(relayerID)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	if !fileExists {
-		return nil, ErrRelayerIDNotFound
+	// A relayer ID without a file has no state at all, so it has no height either.
+	val, ok := currentState[latestProcessedBlockKey]
+	if !ok {
+		return 0, ErrKeyNotFound
 	}
-
-	var val string
-	if val, ok = currentState[dataKey.String()]; !ok {
-		return nil, ErrKeyNotFound
-	}
-
-	return []byte(val), nil
+	return strconv.ParseUint(val, 10, 64)
 }
 
 // Helper to get the current state of a relayerID. Not thread-safe.
@@ -122,14 +120,13 @@ func (s *JSONFileStorage) getCurrentState(relayerID common.Hash) (chainState, bo
 	return currentState, fileExists, nil
 }
 
-// Put the value into the JSON database. Read the current chain state and overwrite the key, if it exists
-// If the file corresponding to {relayerID} does not exist, then it will be created
-func (s *JSONFileStorage) Put(relayerID common.Hash, dataKey DataKey, value []byte) error {
+// PutLatestProcessedBlockHeight writes the height into the JSON database, overwriting the stored
+// one if it exists. If the file corresponding to {relayerID} does not exist, then it will be created
+func (s *JSONFileStorage) PutLatestProcessedBlockHeight(relayerID common.Hash, height uint64) error {
 	s.logger.Debug(
 		"db put",
 		zap.Stringer("relayerID", relayerID),
-		zap.Stringer("key", dataKey),
-		zap.String("value", string(value)),
+		zap.Uint64("latestProcessedBlockHeight", height),
 	)
 	mutex, ok := s.mutexes[relayerID]
 	if !ok {
@@ -143,7 +140,7 @@ func (s *JSONFileStorage) Put(relayerID common.Hash, dataKey DataKey, value []by
 	defer mutex.Unlock()
 
 	// Update the in-memory state and write to disk
-	s.currentState[relayerID][dataKey.String()] = string(value)
+	s.currentState[relayerID][latestProcessedBlockKey] = strconv.FormatUint(height, 10)
 	return s.write(relayerID, s.currentState[relayerID])
 }
 
