@@ -10,7 +10,6 @@ import (
 	"math/big"
 	"os"
 
-	"github.com/ava-labs/avalanchego/graft/subnet-evm/precompile/contracts/warp"
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/vms/evm/predicate"
 	avalancheWarp "github.com/ava-labs/avalanchego/vms/platformvm/warp"
@@ -163,14 +162,11 @@ func (t TeleporterTestInfo) DeployTeleporterRegistry(
 			ProtocolAddress: t.TeleporterMessengerAddress(l1.ChainID()),
 		},
 	}
-	opts, err := bind.NewKeyedTransactorWithChainID(deployerKey, l1.GetEVMTestInfo().EVMChainID)
-	Expect(err).Should(BeNil())
-	teleporterRegistryAddress, tx, _, err := teleporterregistry.DeployTeleporterRegistry(
-		opts, l1.GetEVMTestInfo().EthClient, entries,
-	)
-	Expect(err).Should(BeNil())
-	// Wait for the transaction to be mined
-	WaitForTransactionSuccess(ctx, l1.GetEVMTestInfo().EthClient, tx.Hash())
+	teleporterRegistryAddress, _ := Deploy(ctx, *l1.GetEVMTestInfo(), deployerKey, func(
+		opts *bind.TransactOpts, backend bind.ContractBackend,
+	) (common.Address, *types.Transaction, *teleporterregistry.TeleporterRegistry, error) {
+		return teleporterregistry.DeployTeleporterRegistry(opts, backend, entries)
+	})
 
 	info := t[l1.ChainID()]
 	info.teleporterRegistryAddress = teleporterRegistryAddress
@@ -336,27 +332,22 @@ func (t TeleporterTestInfo) SendExampleCrossChainMessageAndVerify(
 	expectSuccess bool,
 ) {
 	// Call the example messenger contract on L1 A
-	optsA, err := bind.NewKeyedTransactorWithChainID(senderKey, source.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err := sourceExampleMessenger.SendMessage(
-		optsA,
-		destination.BlockchainID,
-		destExampleMessengerAddress,
-		common.BigToAddress(common.Big0),
-		big.NewInt(0),
-		testmessenger.SendMessageRequiredGas,
-		message,
-	)
-	Expect(err).Should(BeNil())
-
-	// Wait for the transaction to be mined
-	receipt := WaitForTransactionSuccess(ctx, source.EthClient, tx.Hash())
+	receipt := Transact(ctx, source.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return sourceExampleMessenger.SendMessage(
+			opts,
+			destination.BlockchainID,
+			destExampleMessengerAddress,
+			common.BigToAddress(common.Big0),
+			big.NewInt(0),
+			testmessenger.SendMessageRequiredGas,
+			message,
+		)
+	})
 
 	sourceTeleporterMessenger := t.TeleporterMessenger(&source)
 	destTeleporterMessenger := t.TeleporterMessenger(&destination)
 
-	event, err := GetEventFromLogs(receipt.Logs, sourceTeleporterMessenger.ParseSendCrossChainMessage)
-	Expect(err).Should(BeNil())
+	event := MustContainEvent(receipt, sourceTeleporterMessenger.ParseSendCrossChainMessage)
 	Expect(event.DestinationBlockchainID[:]).Should(Equal(destination.BlockchainID[:]))
 
 	teleporterMessageID := event.MessageID
@@ -377,19 +368,11 @@ func (t TeleporterTestInfo) SendExampleCrossChainMessageAndVerify(
 
 	if expectSuccess {
 		// Check that message execution was successful
-		messageExecutedEvent, err := GetEventFromLogs(
-			receipt.Logs,
-			destTeleporterMessenger.ParseMessageExecuted,
-		)
-		Expect(err).Should(BeNil())
+		messageExecutedEvent := MustContainEvent(receipt, destTeleporterMessenger.ParseMessageExecuted)
 		Expect(messageExecutedEvent.MessageID[:]).Should(Equal(teleporterMessageID[:]))
 	} else {
 		// Check that message execution failed
-		messageExecutionFailedEvent, err := GetEventFromLogs(
-			receipt.Logs,
-			destTeleporterMessenger.ParseMessageExecutionFailed,
-		)
-		Expect(err).Should(BeNil())
+		messageExecutionFailedEvent := MustContainEvent(receipt, destTeleporterMessenger.ParseMessageExecutionFailed)
 		Expect(messageExecutionFailedEvent.MessageID[:]).Should(Equal(teleporterMessageID[:]))
 	}
 
@@ -431,13 +414,11 @@ func (t TeleporterTestInfo) AddProtocolVersionAndWaitForAcceptance(
 	// Wait for tx to be accepted, and verify events emitted
 	receipt := SendTransactionAndWaitForSuccess(ctx, l1.EthClient, signedTx)
 	teleporterRegistry := t.TeleporterRegistry(l1)
-	addProtocolVersionEvent, err := GetEventFromLogs(receipt.Logs, teleporterRegistry.ParseAddProtocolVersion)
-	Expect(err).Should(BeNil())
+	addProtocolVersionEvent := MustContainEvent(receipt, teleporterRegistry.ParseAddProtocolVersion)
 	Expect(addProtocolVersionEvent.Version.Cmp(expectedLatestVersion)).Should(Equal(0))
 	Expect(addProtocolVersionEvent.ProtocolAddress).Should(Equal(newTeleporterAddress))
 
-	versionUpdatedEvent, err := GetEventFromLogs(receipt.Logs, teleporterRegistry.ParseLatestVersionUpdated)
-	Expect(err).Should(BeNil())
+	versionUpdatedEvent := MustContainEvent(receipt, teleporterRegistry.ParseLatestVersionUpdated)
 	Expect(versionUpdatedEvent.OldVersion.Cmp(curLatestVersion)).Should(Equal(0))
 	Expect(versionUpdatedEvent.NewVersion.Cmp(expectedLatestVersion)).Should(Equal(0))
 }
@@ -563,16 +544,12 @@ func DeployTeleporterV2(
 	)
 
 	// Initialize the contract with the blockchain ID. Only the initializer may do this.
-	opts, err := bind.NewKeyedTransactorWithChainID(initializerKey, testInfo.GetEVMTestInfo().EVMChainID)
+	evmInfo := *testInfo.GetEVMTestInfo()
+	teleporterMessenger, err := teleportermessengerv2.NewTeleporterMessengerV2(contractAddress, evmInfo.EthClient)
 	Expect(err).Should(BeNil())
-	teleporterMessenger, err := teleportermessengerv2.NewTeleporterMessengerV2(
-		contractAddress, testInfo.GetEVMTestInfo().EthClient,
-	)
-	Expect(err).Should(BeNil())
-	tx, err := teleporterMessenger.Initialize(opts, testInfo.ChainID())
-	Expect(err).Should(BeNil())
-	// Wait for the transaction to be accepted
-	WaitForTransactionSuccess(ctx, testInfo.GetEVMTestInfo().EthClient, tx.Hash())
+	Transact(ctx, evmInfo, initializerKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return teleporterMessenger.Initialize(opts, testInfo.ChainID())
+	})
 	return contractAddress
 }
 
@@ -651,19 +628,11 @@ func SendAddFeeAmountAndWaitForAcceptance(
 	senderKey *ecdsa.PrivateKey,
 	transactor *teleportermessenger.TeleporterMessenger,
 ) *types.Receipt {
-	opts, err := bind.NewKeyedTransactorWithChainID(
-		senderKey,
-		source.EVMChainID,
-	)
-	Expect(err).Should(BeNil())
+	receipt := Transact(ctx, source.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return transactor.AddFeeAmount(opts, messageID, feeContractAddress, amount)
+	})
 
-	tx, err := transactor.AddFeeAmount(opts, messageID, feeContractAddress, amount)
-	Expect(err).Should(BeNil())
-
-	receipt := WaitForTransactionSuccess(ctx, source.EthClient, tx.Hash())
-
-	addFeeAmountEvent, err := GetEventFromLogs(receipt.Logs, transactor.ParseAddFeeAmount)
-	Expect(err).Should(BeNil())
+	addFeeAmountEvent := MustContainEvent(receipt, transactor.ParseAddFeeAmount)
 	Expect(addFeeAmountEvent.MessageID[:]).Should(Equal(messageID[:]))
 
 	log.Info("Send AddFeeAmount transaction on source chain",
@@ -683,13 +652,11 @@ func RetryMessageExecutionAndWaitForAcceptance(
 	message teleportermessenger.TeleporterMessage,
 	senderKey *ecdsa.PrivateKey,
 ) *types.Receipt {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, destinationL1.EVMChainID)
-	Expect(err).Should(BeNil())
-
-	tx, err := destinationTeleporterMessenger.RetryMessageExecution(opts, sourceBlockchainID, message)
-	Expect(err).Should(BeNil())
-
-	return WaitForTransactionSuccess(ctx, destinationL1.EthClient, tx.Hash())
+	return Transact(
+		ctx, destinationL1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+			return destinationTeleporterMessenger.RetryMessageExecution(opts, sourceBlockchainID, message)
+		},
+	)
 }
 
 func RedeemRelayerRewardsAndConfirm(
@@ -710,15 +677,9 @@ func RedeemRelayerRewardsAndConfirm(
 	Expect(err).Should(BeNil())
 
 	// Redeem the rewards
-	txOpts, err := bind.NewKeyedTransactorWithChainID(
-		redeemerKey, l1.EVMChainID,
-	)
-	Expect(err).Should(BeNil())
-	tx, err := teleporterMessenger.RedeemRelayerRewards(
-		txOpts, feeTokenAddress,
-	)
-	Expect(err).Should(BeNil())
-	receipt := WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
+	receipt := Transact(ctx, l1.EVMTestInfo, redeemerKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return teleporterMessenger.RedeemRelayerRewards(opts, feeTokenAddress)
+	})
 
 	// Check that the ERC20 balance was incremented
 	balanceAfterRedemption, err := feeToken.BalanceOf(
@@ -755,23 +716,18 @@ func SendSpecifiedReceiptsAndWaitForAcceptance(
 	allowedRelayerAddresses []common.Address,
 	senderKey *ecdsa.PrivateKey,
 ) (*types.Receipt, ids.ID) {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, source.EVMChainID)
-	Expect(err).Should(BeNil())
-
-	tx, err := sourceTeleporterMessenger.SendSpecifiedReceipts(
-		opts, destinationBlockchainID, messageIDs, feeInfo, allowedRelayerAddresses)
-	Expect(err).Should(BeNil())
-
-	receipt := WaitForTransactionSuccess(ctx, source.EthClient, tx.Hash())
+	receipt := Transact(ctx, source.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return sourceTeleporterMessenger.SendSpecifiedReceipts(
+			opts, destinationBlockchainID, messageIDs, feeInfo, allowedRelayerAddresses)
+	})
 
 	// Check the transaction logs for the SendCrossChainMessage event emitted by the Teleporter contract
-	event, err := GetEventFromLogs(receipt.Logs, sourceTeleporterMessenger.ParseSendCrossChainMessage)
-	Expect(err).Should(BeNil())
+	event := MustContainEvent(receipt, sourceTeleporterMessenger.ParseSendCrossChainMessage)
 	Expect(event.DestinationBlockchainID[:]).Should(Equal(destinationBlockchainID[:]))
 
 	log.Info("Sending SendSpecifiedReceipts transaction",
 		zap.Stringer("destinationBlockchainID", destinationBlockchainID),
-		zap.String("txHash", tx.Hash().Hex()),
+		zap.String("txHash", receipt.TxHash.Hex()),
 	)
 
 	return receipt, event.MessageID
@@ -785,24 +741,18 @@ func SendCrossChainMessageAndWaitForAcceptance(
 	input teleportermessenger.TeleporterMessageInput,
 	senderKey *ecdsa.PrivateKey,
 ) (*types.Receipt, ids.ID) {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, source.EVMChainID)
-	Expect(err).Should(BeNil())
-
-	// Send a transaction to the Teleporter contract
-	tx, err := sourceTeleporterMessenger.SendCrossChainMessage(opts, input)
-	Expect(err).Should(BeNil())
-
-	// Wait for the transaction to be accepted
-	receipt := WaitForTransactionSuccess(ctx, source.EthClient, tx.Hash())
+	// Send a transaction to the Teleporter contract and wait for it to be accepted
+	receipt := Transact(ctx, source.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return sourceTeleporterMessenger.SendCrossChainMessage(opts, input)
+	})
 
 	// Check the transaction logs for the SendCrossChainMessage event emitted by the Teleporter contract
-	event, err := GetEventFromLogs(receipt.Logs, sourceTeleporterMessenger.ParseSendCrossChainMessage)
-	Expect(err).Should(BeNil())
+	event := MustContainEvent(receipt, sourceTeleporterMessenger.ParseSendCrossChainMessage)
 
 	log.Info("Sending SendCrossChainMessage transaction on source chain",
 		zap.Stringer("sourceChainID", source.BlockchainID),
 		zap.Stringer("destinationBlockchainID", destination.BlockchainID),
-		zap.String("txHash", tx.Hash().Hex()),
+		zap.String("txHash", receipt.TxHash.Hex()),
 	)
 
 	return receipt, event.MessageID
@@ -816,24 +766,18 @@ func SendCrossChainMessageV2AndWaitForAcceptance(
 	input teleportermessengerv2.TeleporterMessageInput,
 	senderKey *ecdsa.PrivateKey,
 ) (*types.Receipt, ids.ID) {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, source.EVMChainID)
-	Expect(err).Should(BeNil())
-
-	// Send a transaction to the Teleporter contract
-	tx, err := sourceTeleporterMessenger.SendCrossChainMessage(opts, input)
-	Expect(err).Should(BeNil())
-
-	// Wait for the transaction to be accepted
-	receipt := WaitForTransactionSuccess(ctx, source.EthClient, tx.Hash())
+	// Send a transaction to the Teleporter contract and wait for it to be accepted
+	receipt := Transact(ctx, source.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return sourceTeleporterMessenger.SendCrossChainMessage(opts, input)
+	})
 
 	// Check the transaction logs for the SendCrossChainMessage event emitted by the Teleporter contract
-	event, err := GetEventFromLogs(receipt.Logs, sourceTeleporterMessenger.ParseSendCrossChainMessage)
-	Expect(err).Should(BeNil())
+	event := MustContainEvent(receipt, sourceTeleporterMessenger.ParseSendCrossChainMessage)
 
 	log.Info("Sending SendCrossChainMessage transaction on source chain",
 		zap.Stringer("sourceChainID", source.BlockchainID),
 		zap.Stringer("destinationBlockchainID", destination.BlockchainID),
-		zap.String("txHash", tx.Hash().Hex()),
+		zap.String("txHash", receipt.TxHash.Hex()),
 	)
 
 	return receipt, event.MessageID
@@ -879,27 +823,16 @@ func (t *TeleporterTestInfo) CreateReceiveCrossChainMessageTransaction(
 	log.Info("Constructing receiveCrossChainMessage transaction for the destination chain")
 
 	callData, gasLimit := t.PackReceiveCrossChainMessage(signedMessage, senderKey, l1Info)
-	gasFeeCap, gasTipCap, nonce := CalculateTxParams(ctx, l1Info.EthClient, PrivateKeyToAddress(senderKey))
 
-	teleporterContractAddress := t.TeleporterMessengerAddress(l1Info.BlockchainID)
-	destinationTx := types.NewTx(&types.DynamicFeeTx{
-		ChainID:   l1Info.EVMChainID,
-		Nonce:     nonce,
-		To:        &teleporterContractAddress,
-		Gas:       gasLimit,
-		GasFeeCap: gasFeeCap,
-		GasTipCap: gasTipCap,
-		Value:     common.Big0,
-		Data:      callData,
-		AccessList: types.AccessList{
-			{
-				Address:     warp.ContractAddress,
-				StorageKeys: predicate.New(signedMessage.Bytes()),
-			},
-		},
-	})
-
-	return SignTransaction(destinationTx, senderKey, l1Info.EVMChainID)
+	return CreatePredicateTransaction(
+		ctx,
+		l1Info.EVMTestInfo,
+		senderKey,
+		t.TeleporterMessengerAddress(l1Info.BlockchainID),
+		gasLimit,
+		callData,
+		signedMessage.Bytes(),
+	)
 }
 
 // Constructs a transaction to call addProtocolVersion
@@ -917,26 +850,15 @@ func CreateAddProtocolVersionTransaction(
 	callData, err := teleporterregistry.PackAddProtocolVersion(0)
 	Expect(err).Should(BeNil())
 
-	gasFeeCap, gasTipCap, nonce := CalculateTxParams(ctx, l1Info.EthClient, PrivateKeyToAddress(senderKey))
-
-	destinationTx := types.NewTx(&types.DynamicFeeTx{
-		ChainID:   l1Info.EVMChainID,
-		Nonce:     nonce,
-		To:        &teleporterRegistryAddress,
-		Gas:       500_000,
-		GasFeeCap: gasFeeCap,
-		GasTipCap: gasTipCap,
-		Value:     common.Big0,
-		Data:      callData,
-		AccessList: types.AccessList{
-			{
-				Address:     warp.ContractAddress,
-				StorageKeys: predicate.New(signedMessage.Bytes()),
-			},
-		},
-	})
-
-	return SignTransaction(destinationTx, senderKey, l1Info.EVMChainID)
+	return CreatePredicateTransaction(
+		ctx,
+		l1Info.EVMTestInfo,
+		senderKey,
+		teleporterRegistryAddress,
+		500_000,
+		callData,
+		signedMessage.Bytes(),
+	)
 }
 
 func CreateExecuteCallPredicateTransaction(
@@ -951,25 +873,15 @@ func CreateExecuteCallPredicateTransaction(
 	callData, err := validatorsetsig.PackExecuteCall(0)
 	Expect(err).Should(BeNil())
 
-	gasFeeCap, gasTipCap, nonce := CalculateTxParams(ctx, l1Info.EthClient, PrivateKeyToAddress(senderKey))
-
-	destinationTx := types.NewTx(&types.DynamicFeeTx{
-		ChainID:   l1Info.EVMChainID,
-		Nonce:     nonce,
-		To:        &validatorSetSigAddress,
-		Gas:       500_000,
-		GasFeeCap: gasFeeCap,
-		GasTipCap: gasTipCap,
-		Value:     common.Big0,
-		Data:      callData,
-		AccessList: types.AccessList{
-			{
-				Address:     warp.ContractAddress,
-				StorageKeys: predicate.New(signedMessage.Bytes()),
-			},
-		},
-	})
-	return SignTransaction(destinationTx, senderKey, l1Info.EVMChainID)
+	return CreatePredicateTransaction(
+		ctx,
+		l1Info.EVMTestInfo,
+		senderKey,
+		validatorSetSigAddress,
+		500_000,
+		callData,
+		signedMessage.Bytes(),
+	)
 }
 
 //

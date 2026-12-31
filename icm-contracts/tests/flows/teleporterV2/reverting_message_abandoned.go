@@ -16,6 +16,7 @@ import (
 	"github.com/ava-labs/icm-services/relayer/database"
 	"github.com/ava-labs/libevm/accounts/abi/bind"
 	"github.com/ava-labs/libevm/common"
+	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/crypto"
 	. "github.com/onsi/gomega"
 )
@@ -87,23 +88,23 @@ func RevertingMessageAbandoned(
 	log.Info("Sending a message from L1 A to L1 B that the destination messenger always rejects")
 	adapter, err := warpadapter.NewWarpAdapter(warpAdapterAddress, l1AInfo.EthClient)
 	Expect(err).Should(BeNil())
-	opts, err := bind.NewKeyedTransactorWithChainID(fundedKey, l1AInfo.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err := adapter.SendMessage(opts, warpadapter.TeleporterMessageV2{
-		// A nonce the messenger never reaches, so the relayer does not take the forged message
-		// for one the messenger has already received.
-		MessageNonce:            new(big.Int).Lsh(big.NewInt(1), 128),
-		OriginSenderAddress:     fundedAddress,
-		OriginTeleporterAddress: fundedAddress,
-		DestinationBlockchainID: l1BInfo.BlockchainID,
-		DestinationAddress:      fundedAddress,
-		RequiredGasLimit:        big.NewInt(1),
-		AllowedRelayerAddresses: []common.Address{},
-		Receipts:                []warpadapter.TeleporterMessageReceipt{},
-		Message:                 []byte{1, 2, 3, 4},
-	})
-	Expect(err).Should(BeNil())
-	receipt := utils.WaitForTransactionSuccess(ctx, l1AInfo.EthClient, tx.Hash())
+	receipt := utils.Transact(
+		ctx, l1AInfo.EVMTestInfo, fundedKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+			return adapter.SendMessage(opts, warpadapter.TeleporterMessageV2{
+				// A nonce the messenger never reaches, so the relayer does not take the forged message
+				// for one the messenger has already received.
+				MessageNonce:            new(big.Int).Lsh(big.NewInt(1), 128),
+				OriginSenderAddress:     fundedAddress,
+				OriginTeleporterAddress: fundedAddress,
+				DestinationBlockchainID: l1BInfo.BlockchainID,
+				DestinationAddress:      fundedAddress,
+				RequiredGasLimit:        big.NewInt(1),
+				AllowedRelayerAddresses: []common.Address{},
+				Receipts:                []warpadapter.TeleporterMessageReceipt{},
+				Message:                 []byte{1, 2, 3, 4},
+			})
+		},
+	)
 
 	utils.WaitForAbandonedDelivery(ctx, log, utils.AbandonedDelivery{
 		RelayerConfig: relayerConfig,

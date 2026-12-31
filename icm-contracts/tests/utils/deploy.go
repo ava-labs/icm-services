@@ -11,6 +11,7 @@ import (
 	"github.com/ava-labs/libevm/accounts/abi/bind"
 	"github.com/ava-labs/libevm/common"
 	"github.com/ava-labs/libevm/common/hexutil"
+	"github.com/ava-labs/libevm/core/types"
 	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
 )
@@ -54,22 +55,9 @@ func DeployTestMessenger(
 	registryAddress common.Address,
 	evmInfo testinfo.EVMTestInfo,
 ) (common.Address, *testmessenger.TestMessenger) {
-	opts, err := bind.NewKeyedTransactorWithChainID(
-		senderKey,
-		evmInfo.EVMChainID,
-	)
-	Expect(err).Should(BeNil())
-	address, tx, exampleMessenger, err := testmessenger.DeployTestMessenger(
-		opts,
-		evmInfo.EthClient,
-		registryAddress,
-		teleporterManager,
-		big.NewInt(1),
-	)
-	Expect(err).Should(BeNil())
-
-	// Wait for the transaction to be mined
-	WaitForTransactionSuccess(ctx, evmInfo.EthClient, tx.Hash())
-
-	return address, exampleMessenger
+	return Deploy(ctx, evmInfo, senderKey, func(
+		opts *bind.TransactOpts, backend bind.ContractBackend,
+	) (common.Address, *types.Transaction, *testmessenger.TestMessenger, error) {
+		return testmessenger.DeployTestMessenger(opts, backend, registryAddress, teleporterManager, big.NewInt(1))
+	})
 }

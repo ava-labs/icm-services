@@ -13,6 +13,7 @@ import (
 	"github.com/ava-labs/icm-services/log"
 	"github.com/ava-labs/libevm/accounts/abi/bind"
 	"github.com/ava-labs/libevm/common"
+	"github.com/ava-labs/libevm/core/types"
 	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
 )
@@ -55,11 +56,7 @@ func ValidatorChurn(
 		fundedKey,
 	)
 
-	sendEvent, err := utils.GetEventFromLogs(
-		receipt.Logs,
-		teleporter.TeleporterMessenger(&l1AInfo).ParseSendCrossChainMessage,
-	)
-	Expect(err).Should(BeNil())
+	sendEvent := utils.MustContainEvent(receipt, teleporter.TeleporterMessenger(&l1AInfo).ParseSendCrossChainMessage)
 	sentTeleporterMessage := sendEvent.Message
 
 	aggregator := network.GetSignatureAggregator()
@@ -152,15 +149,11 @@ func ValidatorChurn(
 	// Retry sending the message, and attempt to relay again. This should succeed.
 	//
 	log.Info("Retrying message sending on source chain")
-	optsA, err := bind.NewKeyedTransactorWithChainID(fundedKey, l1AInfo.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err := teleporter.TeleporterMessenger(&l1AInfo).RetrySendCrossChainMessage(
-		optsA, sentTeleporterMessage,
+	receipt = utils.Transact(
+		ctx, l1AInfo.EVMTestInfo, fundedKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+			return teleporter.TeleporterMessenger(&l1AInfo).RetrySendCrossChainMessage(opts, sentTeleporterMessage)
+		},
 	)
-	Expect(err).Should(BeNil())
-
-	// Wait for the transaction to be mined
-	receipt = utils.WaitForTransactionSuccess(ctx, l1AInfo.EthClient, tx.Hash())
 
 	teleporter.RelayTeleporterMessage(
 		ctx,

@@ -15,7 +15,12 @@ import {
     ExampleRegistryApp,
     ExampleRegistryAppUpgradeable
 } from "./BaseTeleporterRegistryAppTests.t.sol";
-import {NonReentrantTest} from "./NonReentrantTests.t.sol";
+import {
+    NonReentrantTest,
+    NonReentrantApp,
+    NonReentrantUpgradeableApp
+} from "./NonReentrantTests.t.sol";
+import {ITeleporterReceiver} from "@teleporter/ITeleporterReceiver.sol";
 import {TeleporterRegistry, ProtocolRegistryEntry} from "../TeleporterRegistry.sol";
 
 contract TeleporterRegistryAppTest is
@@ -71,6 +76,10 @@ contract TeleporterRegistryAppTest is
         vm.expectRevert(expectedErrorMessage);
         new ExampleRegistryApp(registryAddress, minTeleporterVersion);
     }
+
+    function _deployNonReentrantApp() internal virtual override returns (ITeleporterReceiver) {
+        return new NonReentrantApp(address(teleporterRegistry), teleporterRegistry.latestVersion());
+    }
 }
 
 contract TeleporterRegistryAppUpgradeableTest is TeleporterRegistryAppTest {
@@ -96,6 +105,12 @@ contract TeleporterRegistryAppUpgradeableTest is TeleporterRegistryAppTest {
         ExampleRegistryAppUpgradeable upgradeableApp = new ExampleRegistryAppUpgradeable();
         vm.expectRevert(expectedErrorMessage);
         upgradeableApp.initialize(registryAddress, minTeleporterVersion);
+    }
+
+    function _deployNonReentrantApp() internal override returns (ITeleporterReceiver) {
+        NonReentrantUpgradeableApp upgradeableApp = new NonReentrantUpgradeableApp();
+        upgradeableApp.initialize(address(teleporterRegistry), teleporterRegistry.latestVersion());
+        return upgradeableApp;
     }
 
     function _erc7201StorageSlot(

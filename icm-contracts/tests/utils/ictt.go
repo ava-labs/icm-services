@@ -76,24 +76,19 @@ func DeployERC20TokenHome(
 	tokenAddress common.Address,
 	tokenHomeDecimals uint8,
 ) (common.Address, *erc20tokenhome.ERC20TokenHome) {
-	opts, err := bind.NewKeyedTransactorWithChainID(
-		senderKey,
-		l1.EVMChainID,
-	)
-	Expect(err).Should(BeNil())
-	implAddress, tx, erc20TokenHome, err := erc20tokenhome.DeployERC20TokenHome(
-		opts,
-		l1.EthClient,
-		teleporter.TeleporterRegistryAddress(l1.BlockchainID),
-		teleporterManager,
-		teleporter.GetLatestTeleporterVersion(l1),
-		tokenAddress,
-		tokenHomeDecimals,
-	)
-	Expect(err).Should(BeNil())
-	WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
-
-	return implAddress, erc20TokenHome
+	return Deploy(ctx, l1.EVMTestInfo, senderKey, func(
+		opts *bind.TransactOpts, backend bind.ContractBackend,
+	) (common.Address, *types.Transaction, *erc20tokenhome.ERC20TokenHome, error) {
+		return erc20tokenhome.DeployERC20TokenHome(
+			opts,
+			backend,
+			teleporter.TeleporterRegistryAddress(l1.BlockchainID),
+			teleporterManager,
+			teleporter.GetLatestTeleporterVersion(l1),
+			tokenAddress,
+			tokenHomeDecimals,
+		)
+	})
 }
 
 func DeployERC20TokenRemote(
@@ -109,31 +104,25 @@ func DeployERC20TokenRemote(
 	tokenSymbol string,
 	tokenDecimals uint8,
 ) (common.Address, *erc20tokenremote.ERC20TokenRemote) {
-	opts, err := bind.NewKeyedTransactorWithChainID(
-		senderKey,
-		l1.EVMChainID,
-	)
-	Expect(err).Should(BeNil())
-	implAddress, tx, erc20TokenRemote, err := erc20tokenremote.DeployERC20TokenRemote(
-		opts,
-		l1.EthClient,
-		erc20tokenremote.TokenRemoteSettings{
-			TeleporterRegistryAddress: teleporter.TeleporterRegistryAddress(l1.BlockchainID),
-			TeleporterManager:         teleporterManager,
-			MinTeleporterVersion:      teleporter.GetLatestTeleporterVersion(l1),
-			TokenHomeBlockchainID:     tokenHomeBlockchainID,
-			TokenHomeAddress:          tokenHomeAddress,
-			TokenHomeDecimals:         tokenHomeDecimals,
-		},
-		tokenName,
-		tokenSymbol,
-		tokenDecimals,
-	)
-	Expect(err).Should(BeNil())
-
-	WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
-
-	return implAddress, erc20TokenRemote
+	return Deploy(ctx, l1.EVMTestInfo, senderKey, func(
+		opts *bind.TransactOpts, backend bind.ContractBackend,
+	) (common.Address, *types.Transaction, *erc20tokenremote.ERC20TokenRemote, error) {
+		return erc20tokenremote.DeployERC20TokenRemote(
+			opts,
+			backend,
+			erc20tokenremote.TokenRemoteSettings{
+				TeleporterRegistryAddress: teleporter.TeleporterRegistryAddress(l1.BlockchainID),
+				TeleporterManager:         teleporterManager,
+				MinTeleporterVersion:      teleporter.GetLatestTeleporterVersion(l1),
+				TokenHomeBlockchainID:     tokenHomeBlockchainID,
+				TokenHomeAddress:          tokenHomeAddress,
+				TokenHomeDecimals:         tokenHomeDecimals,
+			},
+			tokenName,
+			tokenSymbol,
+			tokenDecimals,
+		)
+	})
 }
 
 func DeployNativeTokenRemote(
@@ -155,29 +144,25 @@ func DeployNativeTokenRemote(
 	deployerPK, err := crypto.HexToECDSA(deployerKeyStr)
 	Expect(err).Should(BeNil())
 
-	opts, err := bind.NewKeyedTransactorWithChainID(
-		deployerPK,
-		l1.EVMChainID,
-	)
-	Expect(err).Should(BeNil())
-
-	implAddress, tx, nativeTokenRemote, err := nativetokenremote.DeployNativeTokenRemote(
-		opts,
-		l1.EthClient,
-		nativetokenremote.TokenRemoteSettings{
-			TeleporterRegistryAddress: teleporter.TeleporterRegistryAddress(l1.BlockchainID),
-			TeleporterManager:         teleporterManager,
-			MinTeleporterVersion:      teleporter.GetLatestTeleporterVersion(l1),
-			TokenHomeBlockchainID:     tokenHomeBlockchainID,
-			TokenHomeAddress:          tokenHomeAddress,
-			TokenHomeDecimals:         tokenHomeDecimals,
-		},
-		symbol,
-		initialReserveImbalance,
-		burnedFeesReportingRewardPercentage,
-	)
-	Expect(err).Should(BeNil())
-	WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
+	implAddress, nativeTokenRemote := Deploy(ctx, l1.EVMTestInfo, deployerPK, func(
+		opts *bind.TransactOpts, backend bind.ContractBackend,
+	) (common.Address, *types.Transaction, *nativetokenremote.NativeTokenRemote, error) {
+		return nativetokenremote.DeployNativeTokenRemote(
+			opts,
+			backend,
+			nativetokenremote.TokenRemoteSettings{
+				TeleporterRegistryAddress: teleporter.TeleporterRegistryAddress(l1.BlockchainID),
+				TeleporterManager:         teleporterManager,
+				MinTeleporterVersion:      teleporter.GetLatestTeleporterVersion(l1),
+				TokenHomeBlockchainID:     tokenHomeBlockchainID,
+				TokenHomeAddress:          tokenHomeAddress,
+				TokenHomeDecimals:         tokenHomeDecimals,
+			},
+			symbol,
+			initialReserveImbalance,
+			burnedFeesReportingRewardPercentage,
+		)
+	})
 
 	// Increment to the next deployer key so that the next contract deployment succeeds
 	nativeTokenRemoteDeployerKeyIndex++
@@ -193,23 +178,18 @@ func DeployNativeTokenHome(
 	teleporterManager common.Address,
 	tokenAddress common.Address,
 ) (common.Address, *nativetokenhome.NativeTokenHome) {
-	opts, err := bind.NewKeyedTransactorWithChainID(
-		senderKey,
-		l1.EVMChainID,
-	)
-	Expect(err).Should(BeNil())
-	implAddress, tx, nativeTokenHome, err := nativetokenhome.DeployNativeTokenHome(
-		opts,
-		l1.EthClient,
-		teleporter.TeleporterRegistryAddress(l1.BlockchainID),
-		teleporterManager,
-		teleporter.GetLatestTeleporterVersion(l1),
-		tokenAddress,
-	)
-	Expect(err).Should(BeNil())
-	WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
-
-	return implAddress, nativeTokenHome
+	return Deploy(ctx, l1.EVMTestInfo, senderKey, func(
+		opts *bind.TransactOpts, backend bind.ContractBackend,
+	) (common.Address, *types.Transaction, *nativetokenhome.NativeTokenHome, error) {
+		return nativetokenhome.DeployNativeTokenHome(
+			opts,
+			backend,
+			teleporter.TeleporterRegistryAddress(l1.BlockchainID),
+			teleporterManager,
+			teleporter.GetLatestTeleporterVersion(l1),
+			tokenAddress,
+		)
+	})
 }
 
 func DeployWrappedNativeToken(
@@ -218,20 +198,12 @@ func DeployWrappedNativeToken(
 	l1 testinfo.L1TestInfo,
 	tokenSymbol string,
 ) (common.Address, *wrappednativetoken.WrappedNativeToken) {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-
 	// Deploy mock WAVAX contract
-	address, tx, token, err := wrappednativetoken.DeployWrappedNativeToken(
-		opts,
-		l1.EthClient,
-		tokenSymbol,
-	)
-	Expect(err).Should(BeNil())
-	// Wait for the transaction to be mined
-	WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
-
-	return address, token
+	return Deploy(ctx, l1.EVMTestInfo, senderKey, func(
+		opts *bind.TransactOpts, backend bind.ContractBackend,
+	) (common.Address, *types.Transaction, *wrappednativetoken.WrappedNativeToken, error) {
+		return wrappednativetoken.DeployWrappedNativeToken(opts, backend, tokenSymbol)
+	})
 }
 
 func DeployMockERC20SendAndCallReceiver(
@@ -239,21 +211,7 @@ func DeployMockERC20SendAndCallReceiver(
 	senderKey *ecdsa.PrivateKey,
 	l1 testinfo.L1TestInfo,
 ) (common.Address, *mockERC20SACR.MockERC20SendAndCallReceiver) {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-
-	// Deploy MockERC20SendAndCallReceiver contract
-	address, tx, contract, err := mockERC20SACR.DeployMockERC20SendAndCallReceiver(opts, l1.EthClient)
-	Expect(err).Should(BeNil())
-	log.Info("Deployed MockERC20SendAndCallReceiver contract",
-		zap.String("address", address.Hex()),
-		zap.String("txHash", tx.Hash().Hex()),
-	)
-
-	// Wait for the transaction to be mined
-	WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
-
-	return address, contract
+	return Deploy(ctx, l1.EVMTestInfo, senderKey, mockERC20SACR.DeployMockERC20SendAndCallReceiver)
 }
 
 func DeployExampleERC20Decimals(
@@ -262,19 +220,12 @@ func DeployExampleERC20Decimals(
 	l1 testinfo.L1TestInfo,
 	tokenDecimals uint8,
 ) (common.Address, *exampleerc20.ExampleERC20Decimals) {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-
 	// Deploy Mock ERC20 contract
-	address, tx, token, err := exampleerc20.DeployExampleERC20Decimals(opts, l1.EthClient, tokenDecimals)
-	Expect(err).Should(BeNil())
-	log.Info("Deployed Mock ERC20 contract",
-		zap.String("address", address.Hex()),
-		zap.String("txHash", tx.Hash().Hex()),
-	)
-
-	// Wait for the transaction to be mined
-	WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
+	address, token := Deploy(ctx, l1.EVMTestInfo, senderKey, func(
+		opts *bind.TransactOpts, backend bind.ContractBackend,
+	) (common.Address, *types.Transaction, *exampleerc20.ExampleERC20Decimals, error) {
+		return exampleerc20.DeployExampleERC20Decimals(opts, backend, tokenDecimals)
+	})
 
 	// Check that the deployer has the expected initial balance
 	senderAddress := crypto.PubkeyToAddress(senderKey.PublicKey)
@@ -349,18 +300,15 @@ func RegisterTokenRemoteOnHome(
 		fundedKey,
 	)
 
-	opts, err := bind.NewKeyedTransactorWithChainID(fundedKey, remoteL1.EVMChainID)
-	Expect(err).Should(BeNil())
-
-	sendRegisterTx, err := tokenRemote.RegisterWithHome(
-		opts,
-		tokenremote.TeleporterFeeInfo{
-			FeeTokenAddress: feeTokenAddress,
-			Amount:          feeAmount,
-		},
-	)
-	Expect(err).Should(BeNil())
-	receipt := WaitForTransactionSuccess(ctx, remoteL1.EthClient, sendRegisterTx.Hash())
+	receipt := Transact(ctx, remoteL1.EVMTestInfo, fundedKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return tokenRemote.RegisterWithHome(
+			opts,
+			tokenremote.TeleporterFeeInfo{
+				FeeTokenAddress: feeTokenAddress,
+				Amount:          feeAmount,
+			},
+		)
+	})
 
 	// Relay the register message to the home
 	receipt = teleporter.RelayTeleporterMessage(
@@ -382,8 +330,7 @@ func RegisterTokenRemoteOnHome(
 	// Check that the remote registered event was emitted
 	tokenHome, err := tokenhome.NewTokenHome(homeAddress, homeL1.EthClient)
 	Expect(err).Should(BeNil())
-	registerEvent, err := GetEventFromLogs(receipt.Logs, tokenHome.ParseRemoteRegistered)
-	Expect(err).Should(BeNil())
+	registerEvent := MustContainEvent(receipt, tokenHome.ParseRemoteRegistered)
 	Expect(registerEvent.RemoteBlockchainID[:]).Should(Equal(remoteL1.BlockchainID[:]))
 	Expect(registerEvent.RemoteTokenTransferrerAddress).Should(Equal(remoteAddress))
 
@@ -424,18 +371,10 @@ func AddCollateralToERC20TokenHome(
 	)
 
 	// Add collateral to the ERC20TokenHome
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err := erc20TokenHome.AddCollateral(
-		opts,
-		remoteBlockchainID,
-		remoteAddress,
-		collateralAmount,
-	)
-	Expect(err).Should(BeNil())
-	receipt := WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
-	event, err := GetEventFromLogs(receipt.Logs, erc20TokenHome.ParseCollateralAdded)
-	Expect(err).Should(BeNil())
+	receipt := Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return erc20TokenHome.AddCollateral(opts, remoteBlockchainID, remoteAddress, collateralAmount)
+	})
+	event := MustContainEvent(receipt, erc20TokenHome.ParseCollateralAdded)
 	Expect(event.RemoteBlockchainID[:]).Should(Equal(remoteBlockchainID[:]))
 	Expect(event.RemoteTokenTransferrerAddress).Should(Equal(remoteAddress))
 
@@ -465,19 +404,11 @@ func AddCollateralToNativeTokenHome(
 	senderKey *ecdsa.PrivateKey,
 ) {
 	// Add collateral to the ERC20TokenHome
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	opts.Value = collateralAmount
-
-	tx, err := nativeTokenHome.AddCollateral(
-		opts,
-		remoteBlockchainID,
-		remoteAddress,
-	)
-	Expect(err).Should(BeNil())
-	receipt := WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
-	event, err := GetEventFromLogs(receipt.Logs, nativeTokenHome.ParseCollateralAdded)
-	Expect(err).Should(BeNil())
+	receipt := Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		opts.Value = collateralAmount
+		return nativeTokenHome.AddCollateral(opts, remoteBlockchainID, remoteAddress)
+	})
+	event := MustContainEvent(receipt, nativeTokenHome.ParseCollateralAdded)
 	Expect(event.RemoteBlockchainID[:]).Should(Equal(remoteBlockchainID[:]))
 	Expect(event.RemoteTokenTransferrerAddress).Should(Equal(remoteAddress))
 	remoteSettings, err := nativeTokenHome.GetRemoteTokenTransferrerSettings(
@@ -513,18 +444,10 @@ func SendERC20TokenHome(
 	)
 
 	// Send the tokens and verify expected events
-	optsA, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err := erc20TokenHome.Send(
-		optsA,
-		input,
-		amount,
-	)
-	Expect(err).Should(BeNil())
-
-	receipt := WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
-	event, err := GetEventFromLogs(receipt.Logs, erc20TokenHome.ParseTokensSent)
-	Expect(err).Should(BeNil())
+	receipt := Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return erc20TokenHome.Send(opts, input, amount)
+	})
+	event := MustContainEvent(receipt, erc20TokenHome.ParseTokensSent)
 	Expect(event.Sender).Should(Equal(crypto.PubkeyToAddress(senderKey.PublicKey)))
 
 	// Compute the scaled amount
@@ -558,19 +481,11 @@ func SendNativeTokenHome(
 		senderKey,
 	)
 
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	opts.Value = amount
-
-	tx, err := nativeTokenHome.Send(
-		opts,
-		input,
-	)
-	Expect(err).Should(BeNil())
-
-	receipt := WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
-	event, err := GetEventFromLogs(receipt.Logs, nativeTokenHome.ParseTokensSent)
-	Expect(err).Should(BeNil())
+	receipt := Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		opts.Value = amount
+		return nativeTokenHome.Send(opts, input)
+	})
+	event := MustContainEvent(receipt, nativeTokenHome.ParseTokensSent)
 	Expect(event.Sender).Should(Equal(crypto.PubkeyToAddress(senderKey.PublicKey)))
 
 	// Compute the scaled amount
@@ -603,19 +518,11 @@ func SendNativeTokenRemote(
 		senderKey,
 	)
 
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	opts.Value = amount
-
-	tx, err := nativeTokenRemote.Send(
-		opts,
-		input,
-	)
-	Expect(err).Should(BeNil())
-
-	receipt := WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
-	event, err := GetEventFromLogs(receipt.Logs, nativeTokenRemote.ParseTokensSent)
-	Expect(err).Should(BeNil())
+	receipt := Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		opts.Value = amount
+		return nativeTokenRemote.Send(opts, input)
+	})
+	event := MustContainEvent(receipt, nativeTokenRemote.ParseTokensSent)
 	Expect(event.Sender).Should(Equal(crypto.PubkeyToAddress(senderKey.PublicKey)))
 	ExpectBigEqual(event.Amount, amount)
 
@@ -631,28 +538,15 @@ func SendERC20TokenRemote(
 	amount *big.Int,
 	senderKey *ecdsa.PrivateKey,
 ) (*types.Receipt, *big.Int) {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err := erc20TokenRemote.Approve(
-		opts,
-		erc20TokenRemoteAddress,
-		big.NewInt(0).Add(amount, input.PrimaryFee),
-	)
-	Expect(err).Should(BeNil())
-
-	WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
+	Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return erc20TokenRemote.Approve(opts, erc20TokenRemoteAddress, big.NewInt(0).Add(amount, input.PrimaryFee))
+	})
 
 	// Transfer the tokens back to l1 A
-	tx, err = erc20TokenRemote.Send(
-		opts,
-		input,
-		amount,
-	)
-	Expect(err).Should(BeNil())
-
-	receipt := WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
-	event, err := GetEventFromLogs(receipt.Logs, erc20TokenRemote.ParseTokensSent)
-	Expect(err).Should(BeNil())
+	receipt := Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return erc20TokenRemote.Send(opts, input, amount)
+	})
+	event := MustContainEvent(receipt, erc20TokenRemote.ParseTokensSent)
 	Expect(event.Sender).Should(Equal(crypto.PubkeyToAddress(senderKey.PublicKey)))
 	ExpectBigEqual(event.Amount, amount)
 
@@ -680,18 +574,10 @@ func SendAndCallERC20TokenHome(
 	)
 
 	// Send the tokens and verify expected events
-	optsA, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err := erc20TokenHome.SendAndCall(
-		optsA,
-		input,
-		amount,
-	)
-	Expect(err).Should(BeNil())
-
-	receipt := WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
-	event, err := GetEventFromLogs(receipt.Logs, erc20TokenHome.ParseTokensAndCallSent)
-	Expect(err).Should(BeNil())
+	receipt := Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return erc20TokenHome.SendAndCall(opts, input, amount)
+	})
+	event := MustContainEvent(receipt, erc20TokenHome.ParseTokensAndCallSent)
 	Expect(event.Input.RecipientContract).Should(Equal(input.RecipientContract))
 
 	// Computer the scaled amount
@@ -715,28 +601,15 @@ func SendAndCallERC20TokenRemote(
 	amount *big.Int,
 	senderKey *ecdsa.PrivateKey,
 ) (*types.Receipt, *big.Int) {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err := erc20TokenRemote.Approve(
-		opts,
-		erc20TokenRemoteAddress,
-		big.NewInt(0).Add(amount, input.PrimaryFee),
-	)
-	Expect(err).Should(BeNil())
-
-	WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
+	Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return erc20TokenRemote.Approve(opts, erc20TokenRemoteAddress, big.NewInt(0).Add(amount, input.PrimaryFee))
+	})
 
 	// Transfer the tokens back to l1 A
-	tx, err = erc20TokenRemote.SendAndCall(
-		opts,
-		input,
-		amount,
-	)
-	Expect(err).Should(BeNil())
-
-	receipt := WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
-	event, err := GetEventFromLogs(receipt.Logs, erc20TokenRemote.ParseTokensAndCallSent)
-	Expect(err).Should(BeNil())
+	receipt := Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return erc20TokenRemote.SendAndCall(opts, input, amount)
+	})
+	event := MustContainEvent(receipt, erc20TokenRemote.ParseTokensAndCallSent)
 	Expect(event.Input.RecipientContract).Should(Equal(input.RecipientContract))
 	ExpectBigEqual(event.Amount, amount)
 
@@ -933,8 +806,7 @@ func CheckERC20TokenHomeWithdrawal(
 	expectedRecipientAddress common.Address,
 	expectedAmount *big.Int,
 ) {
-	homeTransferEvent, err := GetEventFromLogs(receipt.Logs, exampleERC20.ParseTransfer)
-	Expect(err).Should(BeNil())
+	homeTransferEvent := MustContainEvent(receipt, exampleERC20.ParseTransfer)
 	Expect(homeTransferEvent.From).Should(Equal(erc20TokenHomeAddress))
 	Expect(homeTransferEvent.To).Should(Equal(expectedRecipientAddress))
 	ExpectBigEqual(homeTransferEvent.Value, expectedAmount)
@@ -947,8 +819,7 @@ func CheckERC20TokenRemoteWithdrawal(
 	expectedRecipientAddress common.Address,
 	expectedAmount *big.Int,
 ) {
-	transferEvent, err := GetEventFromLogs(receipt.Logs, erc20TokenRemote.ParseTransfer)
-	Expect(err).Should(BeNil())
+	transferEvent := MustContainEvent(receipt, erc20TokenRemote.ParseTransfer)
 	Expect(transferEvent.From).Should(Equal(common.Address{}))
 	Expect(transferEvent.To).Should(Equal(expectedRecipientAddress))
 	ExpectBigEqual(transferEvent.Value, expectedAmount)
@@ -961,8 +832,7 @@ func CheckNativeTokenHomeWithdrawal(
 	receipt *types.Receipt,
 	expectedAmount *big.Int,
 ) {
-	withdrawalEvent, err := GetEventFromLogs(receipt.Logs, wrappedNativeToken.ParseWithdrawal)
-	Expect(err).Should(BeNil())
+	withdrawalEvent := MustContainEvent(receipt, wrappedNativeToken.ParseWithdrawal)
 	Expect(withdrawalEvent.Sender).Should(Equal(nativeTokenHomeAddress))
 	ExpectBigEqual(withdrawalEvent.Amount, expectedAmount)
 }
@@ -991,20 +861,14 @@ func DepositAndApproveWrappedTokenForFees(
 	}
 
 	// Deposit the native tokens for paying the fee
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	opts.Value = amount
-	tx, err := wrappedToken.Deposit(opts)
-	Expect(err).Should(BeNil())
+	Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		opts.Value = amount
+		return wrappedToken.Deposit(opts)
+	})
 
-	_ = WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
-
-	opts, err = bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err = wrappedToken.Approve(opts, spender, amount)
-	Expect(err).Should(BeNil())
-
-	_ = WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
+	Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return wrappedToken.Approve(opts, spender, amount)
+	})
 }
 
 func ERC20DecimalsApprove(
@@ -1015,14 +879,11 @@ func ERC20DecimalsApprove(
 	l1 testinfo.L1TestInfo,
 	senderKey *ecdsa.PrivateKey,
 ) {
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	tx, err := token.Approve(opts, spender, amount)
-	Expect(err).Should(BeNil())
+	receipt := Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return token.Approve(opts, spender, amount)
+	})
 	log.Info("Approved ERC20",
 		zap.String("spender", spender.Hex()),
-		zap.String("txHash", tx.Hash().Hex()),
+		zap.String("txHash", receipt.TxHash.Hex()),
 	)
-
-	WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
 }

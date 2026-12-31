@@ -198,7 +198,7 @@ func (m *messageHandler) ProcessMessage() (common.Hash, error) {
 			return common.Hash{}, err
 		}
 
-		signedMessage, err := m.signMessage(ctx, m.sourceSubnetID, commitment.PChainHeight)
+		signedMessage, err := m.warpRelay().SignMessage(ctx, m.sourceSubnetID, commitment.PChainHeight)
 		if err != nil {
 			return common.Hash{}, err
 		}

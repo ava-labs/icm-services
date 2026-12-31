@@ -44,15 +44,17 @@ const (
 
 	// The write deadline starts once a request's headers have been read, so it has to cover reading
 	// the body and aggregating the signatures before any of the response is written. Aggregation is
-	// allowed twice its timeout, because some of its steps, such as retrying connections to
-	// validators, do not stop when the request's context expires. Past the deadline, a client that
-	// does not read its response no longer holds the connection.
+	// allowed twice its timeout, because some of its steps, such as a fetch of L1 validator
+	// balances that requests share, do not stop when the request's context expires. Past the
+	// deadline, a client that does not read its response no longer holds the connection.
 	apiWriteTimeout = utils.APIReadTimeout + 2*utils.DefaultCreateSignedMessageTimeout
-	// The most API connections held open at once. Further connections wait to be accepted until
-	// one closes. The API shares the process's file descriptors and memory with the connections to
-	// validators. Each open connection takes a descriptor and can carry a body of up to
-	// api.MaxRequestBodySize, which takes about twice its size to decode, so at this limit request
-	// bodies account for at most about 1 GiB.
+	// The most API connections held open at once. They are shared between clients, so that one
+	// client cannot hold them all (see utils.ListenWithConnLimit). The API shares the process's
+	// file descriptors and memory with the connections to validators. Each open connection takes a
+	// descriptor and can carry a body of up to api.MaxRequestBodySize, which takes about twice its
+	// size to decode, so at this limit request bodies account for at most about 1 GiB. Requests
+	// whose connections were closed in favor of other clients can account for as much again
+	// until they return.
 	apiMaxConnections = 128
 )
 
@@ -88,7 +90,7 @@ func main() {
 	logger.Info("Initializing app request network")
 	networkLogger := peers.NewNetworkLogger(logLevel)
 
-	registries, err := metricsServer.StartMetricsServer(
+	registries, metricsMux, err := metricsServer.StartMetricsServerWithMux(
 		logger,
 		cfg.MetricsPort,
 		[]string{
@@ -183,6 +185,10 @@ func main() {
 	healthCheckSubnets.Add(constants.PrimaryNetworkID)
 	networkHealthcheckFunc := network.GetNetworkHealthFunc(healthCheckSubnets.List())
 	healthcheck.HandleHealthCheckRequest(apiMux, networkHealthcheckFunc)
+	// The API's clients can take all of its connections, and a health check that went unanswered
+	// then would report a healthy service as down. So the health check is also served on the
+	// metrics port, whose connections the API's clients cannot take.
+	healthcheck.HandleHealthCheckRequest(metricsMux, networkHealthcheckFunc)
 
 	errGroup.Go(func() error {
 		return utils.ServeAPI(ctx, logger, cfg.APIPort, apiMux, utils.APILimits{

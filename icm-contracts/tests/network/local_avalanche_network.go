@@ -37,6 +37,7 @@ import (
 	"github.com/ava-labs/icm-services/log"
 	"github.com/ava-labs/libevm/accounts/abi/bind"
 	"github.com/ava-labs/libevm/common"
+	"github.com/ava-labs/libevm/core/types"
 	"github.com/ava-labs/libevm/crypto"
 	"github.com/ava-labs/libevm/ethclient"
 	. "github.com/onsi/gomega"
@@ -337,12 +338,9 @@ func (n *LocalAvalancheNetwork) ConvertSubnet(
 	ownable, err := ownableupgradeable.NewOwnableUpgradeable(vdrManagerAddress, l1.EthClient)
 	Expect(err).Should(BeNil())
 
-	opts, err := bind.NewKeyedTransactorWithChainID(senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-
-	tx, err := ownable.TransferOwnership(opts, specializationAddress)
-	Expect(err).Should(BeNil())
-	utils.WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
+	utils.Transact(ctx, l1.EVMTestInfo, senderKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+		return ownable.TransferOwnership(opts, specializationAddress)
+	})
 
 	n.validatorManagerSpecializations[l1.SubnetID] = ProxyAddress{
 		Address:    specializationAddress,

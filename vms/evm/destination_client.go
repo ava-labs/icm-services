@@ -73,11 +73,6 @@ func NewDestinationClient(
 	destinationBlockchain *config.DestinationBlockchain,
 	epochDuration time.Duration,
 ) (*destinationClient, error) {
-	destinationID, err := ids.FromString(destinationBlockchain.BlockchainID)
-	if err != nil {
-		return nil, fmt.Errorf("could not decode destination chain ID from string: %w", err)
-	}
-
 	signers, err := signer.NewSigners(destinationBlockchain)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create signer: %w", err)
@@ -107,7 +102,8 @@ func NewDestinationClient(
 	}
 
 	baseURL := fmt.Sprintf("%s://%s", endpoint.Scheme, endpoint.Host)
-	blockchainID := destinationBlockchain.BlockchainID
+	// The node's API path takes the cb58 form of the ID, whichever encoding the config uses.
+	blockchainID := destinationBlockchain.GetBlockchainID().String()
 	proposerClient := clients.NewProposerVMAPI(baseURL, blockchainID, &destinationBlockchain.RPCEndpoint)
 	gasFeeConfig := &GasFeeConfig{
 		maxBaseFee:                 new(big.Int).SetUint64(destinationBlockchain.MaxBaseFee),
@@ -119,7 +115,7 @@ func NewDestinationClient(
 		avaRPCClient:              NewAvaDestinationClient(ethClient, rpcClient),
 		ethClient:                 ethClient,
 		readonlyConcurrentSigners: make([]*readonlyConcurrentSigner, len(signers)),
-		destinationBlockchainID:   destinationID,
+		destinationBlockchainID:   destinationBlockchain.GetBlockchainID(),
 		evmChainID:                evmChainID,
 		logger:                    logger,
 		blockGasLimit:             destinationBlockchain.BlockGasLimit,

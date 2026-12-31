@@ -7,6 +7,7 @@ import (
 	localnetwork "github.com/ava-labs/icm-services/icm-contracts/tests/network"
 	"github.com/ava-labs/icm-services/icm-contracts/tests/utils"
 	"github.com/ava-labs/libevm/accounts/abi/bind"
+	"github.com/ava-labs/libevm/core/types"
 	. "github.com/onsi/gomega"
 )
 
@@ -37,30 +38,21 @@ func InsufficientGas(
 	)
 
 	// Send message from L1A to L1B with 0 execution gas, which should fail to execute
-	optsA, err := bind.NewKeyedTransactorWithChainID(
-		fundedKey,
-		l1AInfo.EVMChainID,
+	receipt := utils.Transact(
+		ctx, l1AInfo.EVMTestInfo, fundedKey, func(opts *bind.TransactOpts) (*types.Transaction, error) {
+			return l1ATestMessenger.SendMessage(
+				opts,
+				l1BInfo.BlockchainID,
+				testMessengerContractB,
+				fundedAddress,
+				big.NewInt(0),
+				big.NewInt(0),
+				HELLO_WORLD,
+			)
+		},
 	)
-	Expect(err).Should(BeNil())
-	tx, err := l1ATestMessenger.SendMessage(
-		optsA,
-		l1BInfo.BlockchainID,
-		testMessengerContractB,
-		fundedAddress,
-		big.NewInt(0),
-		big.NewInt(0),
-		HELLO_WORLD,
-	)
-	Expect(err).Should(BeNil())
 
-	// Wait for the transaction to be mined
-	receipt := utils.WaitForTransactionSuccess(ctx, l1AInfo.EthClient, tx.Hash())
-
-	event, err := utils.GetEventFromLogs(
-		receipt.Logs,
-		teleporter.TeleporterMessenger(&l1AInfo).ParseSendCrossChainMessage,
-	)
-	Expect(err).Should(BeNil())
+	event := utils.MustContainEvent(receipt, teleporter.TeleporterMessenger(&l1AInfo).ParseSendCrossChainMessage)
 	Expect(event.DestinationBlockchainID[:]).Should(Equal(l1BInfo.BlockchainID[:]))
 
 	messageID := event.MessageID
@@ -87,10 +79,9 @@ func InsufficientGas(
 	Expect(delivered).Should(BeTrue())
 
 	// Check message execution failed event
-	failedMessageExecutionEvent, err := utils.GetEventFromLogs(
-		receipt.Logs, teleporter.TeleporterMessenger(&l1BInfo).ParseMessageExecutionFailed,
+	failedMessageExecutionEvent := utils.MustContainEvent(
+		receipt, teleporter.TeleporterMessenger(&l1BInfo).ParseMessageExecutionFailed,
 	)
-	Expect(err).Should(BeNil())
 	Expect(failedMessageExecutionEvent.MessageID[:]).Should(Equal(messageID[:]))
 	Expect(failedMessageExecutionEvent.SourceBlockchainID[:]).Should(Equal(l1AInfo.BlockchainID[:]))
 
@@ -104,11 +95,7 @@ func InsufficientGas(
 		failedMessageExecutionEvent.Message,
 		fundedKey,
 	)
-	executedEvent, err := utils.GetEventFromLogs(
-		receipt.Logs,
-		teleporter.TeleporterMessenger(&l1BInfo).ParseMessageExecuted,
-	)
-	Expect(err).Should(BeNil())
+	executedEvent := utils.MustContainEvent(receipt, teleporter.TeleporterMessenger(&l1BInfo).ParseMessageExecuted)
 	Expect(executedEvent.MessageID[:]).Should(Equal(messageID[:]))
 	Expect(executedEvent.SourceBlockchainID[:]).Should(Equal(l1AInfo.BlockchainID[:]))
 

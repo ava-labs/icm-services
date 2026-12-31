@@ -87,10 +87,9 @@ func AddFeeAmount(
 		nil,
 		aggregator,
 	)
-	receiveEvent, err := utils.GetEventFromLogs(
-		deliveryReceipt.Logs,
-		teleporter.TeleporterMessenger(&l1BInfo).ParseReceiveCrossChainMessage)
-	Expect(err).Should(BeNil())
+	receiveEvent := utils.MustContainEvent(
+		deliveryReceipt, teleporter.TeleporterMessenger(&l1BInfo).ParseReceiveCrossChainMessage,
+	)
 
 	// Check Teleporter message received on the destination (L1 B)
 	delivered, err := teleporter.TeleporterMessenger(&l1BInfo).MessageReceived(&bind.CallOpts{}, messageID)

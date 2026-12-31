@@ -201,8 +201,7 @@ func ZKAdapterVerifier(
 	receipt := utils.WaitForTransactionSuccess(ctx, primaryNetworkInfo.EthClient, tx.Hash())
 
 	// Verify the ZKEventImported event was emitted
-	eventImported, err := utils.GetEventFromLogs(receipt.Logs, avalancheZkadapter.ParseZKEventImported)
-	Expect(err).Should(BeNil())
+	eventImported := utils.MustContainEvent(receipt, avalancheZkadapter.ParseZKEventImported)
 	Expect(eventImported.BeaconSlot.Uint64()).Should(Equal(fixture.ExecutionProof.TargetSlot))
 	Expect(eventImported.Emitter).Should(Equal(common.HexToAddress(fixture.ReceiptProof.ExpectedEmitter)))
 }

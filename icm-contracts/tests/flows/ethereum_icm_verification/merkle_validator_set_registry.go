@@ -181,12 +181,10 @@ func MerkleValidatorSetRegistry(
 	Expect(err).Should(BeNil())
 	receipt := utils.WaitForTransactionSuccess(ctx, ethereumNetwork.EthClient, tx.Hash())
 
-	ethEvent, err := utils.GetEventFromLogs(receipt.Logs, l1EcdsaVerifier.ParseECDSAVerifierSendMessage)
-	Expect(err).Should(BeNil())
+	ethEvent := utils.MustContainEvent(receipt, l1EcdsaVerifier.ParseECDSAVerifierSendMessage)
 	Expect(ethEvent.Message.Message).Should(Equal(ethMessage.Message))
 
-	teleporterEvent, err := utils.GetEventFromLogs(receipt.Logs, ethTeleporter.ParseSendCrossChainMessage)
-	Expect(err).Should(BeNil())
+	teleporterEvent := utils.MustContainEvent(receipt, ethTeleporter.ParseSendCrossChainMessage)
 	Expect(teleporterEvent.Message.Message).Should(Equal(ethMessage.Message))
 	Expect(teleporterEvent.DestinationBlockchainID).Should(Equal(ethMessage.DestinationBlockchainID))
 	Expect(teleporterEvent.Message.DestinationAddress).Should(Equal(ethMessage.DestinationAddress))
@@ -215,8 +213,7 @@ func MerkleValidatorSetRegistry(
 	Expect(err).Should(BeNil())
 	receipt = utils.WaitForTransactionSuccess(ctx, l1Info.EthClient, tx.Hash())
 
-	receiptEvent, err := utils.GetEventFromLogs(receipt.Logs, l1Teleporter.ParseReceiveCrossChainMessage)
-	Expect(err).Should(BeNil())
+	receiptEvent := utils.MustContainEvent(receipt, l1Teleporter.ParseReceiveCrossChainMessage)
 	Expect(receiptEvent.Message.Message).Should(Equal(ethMsg.Message.Message))
 
 	// Step 4: Send cross-chain message from the Avalanche L1 -> Ethereum verifying against MerkleValidatorSetRegistry
@@ -235,8 +232,7 @@ func MerkleValidatorSetRegistry(
 	Expect(err).Should(BeNil())
 	receipt = utils.WaitForTransactionSuccess(ctx, l1Info.EthClient, tx.Hash())
 
-	avalancheEvent, err := utils.GetEventFromLogs(receipt.Logs, l1Teleporter.ParseSendCrossChainMessage)
-	Expect(err).Should(BeNil())
+	avalancheEvent := utils.MustContainEvent(receipt, l1Teleporter.ParseSendCrossChainMessage)
 	Expect(avalancheEvent.Message.Message).Should(Equal(avalancheMessage.Message))
 
 	// Step 5: Manually relay Avalanche L1 -> Ethereum verifying against MerkleValidatorSetRegistry
@@ -255,8 +251,7 @@ func MerkleValidatorSetRegistry(
 	Expect(err).Should(BeNil())
 	receipt = utils.WaitForTransactionSuccess(ctx, ethereumNetwork.EthClient, tx.Hash())
 
-	ethReceiptEvent, err := utils.GetEventFromLogs(receipt.Logs, ethTeleporter.ParseReceiveCrossChainMessage)
-	Expect(err).Should(BeNil())
+	ethReceiptEvent := utils.MustContainEvent(receipt, ethTeleporter.ParseReceiveCrossChainMessage)
 	Expect(ethReceiptEvent.Message.Message).Should(Equal(avalancheMsg.Message.Message))
 }
 
@@ -319,8 +314,7 @@ func registerL1ValidatorSet(
 	Expect(err).Should(BeNil())
 	receipt := utils.WaitForTransactionSuccess(ctx, ethClient, tx.Hash())
 
-	event, err := utils.GetEventFromLogs(receipt.Logs, merkleRegistry.ParseValidatorSetRegistered)
-	Expect(err).Should(BeNil())
+	event := utils.MustContainEvent(receipt, merkleRegistry.ParseValidatorSetRegistered)
 	Expect(ids.ID(event.AvalancheBlockchainID)).Should(Equal(l1Info.BlockchainID))
 
 	return pChainHeight

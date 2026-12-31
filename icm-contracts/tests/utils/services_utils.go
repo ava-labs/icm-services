@@ -93,19 +93,6 @@ func RunRelayerExecutable(
 	return relayer.stop, relayer.ready
 }
 
-// RunSignatureAggregatorExecutable runs the signature aggregator without waiting for it to start
-// up. The returned channel is closed when the signature aggregator reports that it is healthy, and
-// the returned function stops the signature aggregator and returns once it has exited.
-func RunSignatureAggregatorExecutable(
-	ctx context.Context,
-	log logging.Logger,
-	configPath string,
-	config signatureaggregatorcfg.Config,
-) (context.CancelFunc, chan struct{}) {
-	signatureAggregator := runExecutable(ctx, log, signatureAggregatorAppName, configPath, config.APIPort)
-	return signatureAggregator.stop, signatureAggregator.ready
-}
-
 // StartRelayer runs the relayer and waits for it to report that it is healthy, failing the test
 // if it does not within [startupTimeout]. The returned function stops the relayer and returns once
 // it has exited.
@@ -408,11 +395,7 @@ func SendBasicTeleporterMessage(
 		input,
 		fundedKey,
 	)
-	sendEvent, err := GetEventFromLogs(
-		receipt.Logs,
-		teleporter.TeleporterMessenger(&source).ParseSendCrossChainMessage,
-	)
-	Expect(err).Should(BeNil())
+	sendEvent := MustContainEvent(receipt, teleporter.TeleporterMessenger(&source).ParseSendCrossChainMessage)
 
 	return receipt, sendEvent.Message, teleporterMessageID
 }
@@ -451,11 +434,7 @@ func SendBasicTeleporterMessageV2(
 		input,
 		fundedKey,
 	)
-	sendEvent, err := GetEventFromLogs(
-		receipt.Logs,
-		teleporter.TeleporterMessengerV2(&source).ParseSendCrossChainMessage,
-	)
-	Expect(err).Should(BeNil())
+	sendEvent := MustContainEvent(receipt, teleporter.TeleporterMessengerV2(&source).ParseSendCrossChainMessage)
 
 	return receipt, sendEvent.Message, teleporterMessageID
 }
@@ -818,22 +797,17 @@ func DeployBatchCrossChainMessenger(
 	teleporterManager common.Address,
 	l1 testinfo.L1TestInfo,
 ) (common.Address, *batchcrosschainmessenger.BatchCrossChainMessenger) {
-	opts, err := bind.NewKeyedTransactorWithChainID(
-		senderKey, l1.EVMChainID)
-	Expect(err).Should(BeNil())
-	address, tx, exampleMessenger, err := batchcrosschainmessenger.DeployBatchCrossChainMessenger(
-		opts,
-		l1.EthClient,
-		teleporter.TeleporterRegistryAddress(l1.BlockchainID),
-		teleporterManager,
-		teleporter.GetLatestTeleporterVersion(l1),
-	)
-	Expect(err).Should(BeNil())
-
-	// Wait for the transaction to be mined
-	WaitForTransactionSuccess(ctx, l1.EthClient, tx.Hash())
-
-	return address, exampleMessenger
+	return Deploy(ctx, l1.EVMTestInfo, senderKey, func(
+		opts *bind.TransactOpts, backend bind.ContractBackend,
+	) (common.Address, *types.Transaction, *batchcrosschainmessenger.BatchCrossChainMessenger, error) {
+		return batchcrosschainmessenger.DeployBatchCrossChainMessenger(
+			opts,
+			backend,
+			teleporter.TeleporterRegistryAddress(l1.BlockchainID),
+			teleporterManager,
+			teleporter.GetLatestTeleporterVersion(l1),
+		)
+	})
 }
 
 // runExecutable starts ./build/[appName] with the config file at [configPath], and polls the

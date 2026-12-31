@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math/big"
 	"sync"
 	"time"
 
@@ -33,6 +32,7 @@ import (
 	"github.com/ava-labs/avalanchego/utils/sampler"
 	"github.com/ava-labs/avalanchego/utils/set"
 	pchainapi "github.com/ava-labs/avalanchego/vms/platformvm/api"
+	avalancheWarp "github.com/ava-labs/avalanchego/vms/platformvm/warp"
 	"github.com/ava-labs/icm-services/peers/clients"
 	"github.com/ava-labs/icm-services/utils"
 	"github.com/prometheus/client_golang/prometheus"
@@ -485,12 +485,14 @@ func (n *AppRequestNetwork) checkConnectedStake(ctx context.Context, subnetIDs [
 		}
 		canonicalSet := n.buildCanonicalValidators(vdrs)
 
-		if !utils.CheckStakeWeightExceedsThreshold(
-			big.NewInt(0).SetUint64(canonicalSet.ConnectedWeight),
+		if err := avalancheWarp.VerifyWeight(
+			canonicalSet.ConnectedWeight,
 			canonicalSet.ValidatorSet.TotalWeight,
 			warp.WarpDefaultQuorumNumerator,
-		) {
+			warp.WarpQuorumDenominator,
+		); err != nil {
 			n.logger.Error("Not enough connected stake for subnet",
+				zap.Error(err),
 				zap.Stringer("subnetID", subnetID),
 				zap.Uint64("connectedWeight", canonicalSet.ConnectedWeight),
 				zap.Uint64("totalWeight", canonicalSet.ValidatorSet.TotalWeight),

@@ -5,7 +5,6 @@ package teleporterv2
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/ava-labs/avalanchego/ids"
 	"github.com/ava-labs/avalanchego/vms/evm/predicate"
@@ -30,24 +29,7 @@ type warpMessageHandler struct {
 // Returns the transaction hash if the message is successfully relayed.
 func (m *warpMessageHandler) ProcessMessage() (common.Hash, error) {
 	return m.relay(func(ctx context.Context) (common.Hash, error) {
-		// Determine the appropriate P-Chain height for validator set selection
-		pchainHeight, err := m.destinationClient.GetPChainHeightForDestination(ctx)
-		if err != nil {
-			m.metrics.IncFailedRelayMessageCount("failed to determine P-Chain height")
-			return common.Hash{}, fmt.Errorf("failed to determine P-Chain height for validator set: %w", err)
-		}
-
-		signedMessage, err := m.signMessage(ctx, m.signingSubnetID, pchainHeight)
-		if err != nil {
-			return common.Hash{}, err
-		}
-
-		txHash, err := m.SendMessage(ctx, signedMessage)
-		if err != nil {
-			m.metrics.IncFailedRelayMessageCount("failed to send warp message")
-			return common.Hash{}, fmt.Errorf("failed to send warp message: %w", err)
-		}
-		return txHash, nil
+		return m.warpRelay().SignAndSend(ctx, m.signingSubnetID, m.SendMessage)
 	})
 }
 

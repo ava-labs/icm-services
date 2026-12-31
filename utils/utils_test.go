@@ -4,7 +4,6 @@
 package utils
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -68,62 +67,6 @@ func TestSanitizeHexString(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			actualResult := SanitizeHexString(testCase.hash)
-			require.Equal(t, testCase.expectedResult, actualResult)
-		})
-	}
-}
-
-func TestCheckStakeWeightExceedsThreshold(t *testing.T) {
-	testCases := []struct {
-		name                       string
-		accumulatedSignatureWeight uint64
-		totalWeight                uint64
-		quorumNumerator            uint64
-		expectedResult             bool
-	}{
-		{
-			name:                       "zero case",
-			accumulatedSignatureWeight: 0,
-			totalWeight:                0,
-			quorumNumerator:            0,
-			expectedResult:             true,
-		},
-		{
-			name:                       "valid case",
-			accumulatedSignatureWeight: 67_000_000,
-			totalWeight:                100_000_000,
-			quorumNumerator:            67,
-			expectedResult:             true,
-		},
-		{
-			name:                       "invalid case",
-			accumulatedSignatureWeight: 66_999_999,
-			totalWeight:                100_000_000,
-			quorumNumerator:            67,
-			expectedResult:             false,
-		},
-		{
-			name:                       "valid 100 percent case",
-			accumulatedSignatureWeight: 67_000_000,
-			totalWeight:                67_000_000,
-			quorumNumerator:            100,
-			expectedResult:             true,
-		},
-		{
-			name:                       "invalid 100 percent case",
-			accumulatedSignatureWeight: 66_999_999,
-			totalWeight:                67_000_000,
-			quorumNumerator:            100,
-			expectedResult:             false,
-		},
-	}
-	for _, testCase := range testCases {
-		t.Run(testCase.name, func(t *testing.T) {
-			actualResult := CheckStakeWeightExceedsThreshold(
-				new(big.Int).SetUint64(testCase.accumulatedSignatureWeight),
-				testCase.totalWeight,
-				testCase.quorumNumerator,
-			)
 			require.Equal(t, testCase.expectedResult, actualResult)
 		})
 	}
