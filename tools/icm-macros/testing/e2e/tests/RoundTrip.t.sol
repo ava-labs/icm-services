@@ -271,4 +271,60 @@ contract TestRoundTrip is Test {
         vm.expectRevert();
         this.callUnpackSizesCalldata(data);
     }
+
+    function callPackSignedLengths(SignedLengths memory value)
+        external
+        pure
+        returns (bytes memory)
+    {
+        return packSignedLengths(value);
+    }
+
+    // A uint8 prefix holds 255 bytes.
+    function testPackSizesBytesAtUint8Limit() public pure {
+        Sizes memory original = _validSizes();
+        original.Bytes = new bytes(255);
+        bytes memory data = packSizes(original);
+        (, Sizes memory deserialized) = unpackSizes(data);
+        assertEq(deserialized.Bytes, original.Bytes);
+    }
+
+    function testPackSizesBytesOverUint8Reverts() public {
+        Sizes memory original = _validSizes();
+        original.Bytes = new bytes(256);
+        vm.expectRevert(bytes("packSizes: Bytes length exceeds uint8"));
+        this.callPackSizes(original);
+    }
+
+    // A uint16 prefix holds 65535 bytes.
+    function testPackSizesStringOverUint16Reverts() public {
+        Sizes memory original = _validSizes();
+        original.String = string(new bytes(65536));
+        vm.expectRevert(bytes("packSizes: String length exceeds uint16"));
+        this.callPackSizes(original);
+    }
+
+    // An int8 prefix is read back as signed, so its positive range ends at 127.
+    function testPackSignedLengthsSmallAtInt8Limit() public pure {
+        SignedLengths memory original =
+            SignedLengths({Small: new bytes(127), Addresses: new address[](0)});
+        bytes memory data = packSignedLengths(original);
+        (, SignedLengths memory deserialized) = unpackSignedLengths(data);
+        assertEq(deserialized.Small, original.Small);
+    }
+
+    function testPackSignedLengthsSmallOverInt8Reverts() public {
+        SignedLengths memory original =
+            SignedLengths({Small: new bytes(128), Addresses: new address[](0)});
+        vm.expectRevert(bytes("packSignedLengths: Small length exceeds int8"));
+        this.callPackSignedLengths(original);
+    }
+
+    // An int16 count over 32767 reverts before the elements are packed.
+    function testPackSignedLengthsCountOverInt16Reverts() public {
+        SignedLengths memory original =
+            SignedLengths({Small: new bytes(0), Addresses: new address[](32768)});
+        vm.expectRevert(bytes("packSignedLengths: Addresses length exceeds int16"));
+        this.callPackSignedLengths(original);
+    }
 }

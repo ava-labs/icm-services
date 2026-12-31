@@ -22,5 +22,7 @@ library PackMethods {
         address[] Pair;
         // #[pack(length=32, method="abi.encodePacked")]
         bytes ParsedHash;
+        // #[pack(length=int8)]
+        bytes Signed;
     }
 }

@@ -10,7 +10,7 @@ use crate::pack::hooks::PackArgs;
 
 /// Returns the expression that packs the elementary value `var`. Dynamically sized values are
 /// prefixed with their length unless `length` is a constant, in which case only the payload is
-/// written: the caller has already asserted the length with [`length_guard`].
+/// written: the caller has already checked the length with [`length_check`].
 pub fn pack_elementary(var: &str, ty: ElementaryType, length: &LengthSpec) -> String {
     let Some(len_expr) = dynamic_length(var, ty) else {
         return format!("abi.encodePacked({var})");
@@ -54,6 +54,41 @@ fn length_cast(len_expr: &str, length_type: LengthType) -> String {
 /// side evaluates it.
 fn length_guard(fn_name: &str, field_name: &str, len_expr: &str, expr: &str) -> String {
     format!("\nrequire({len_expr} == ({expr}), \"{fn_name}: invalid {field_name} length\");")
+}
+
+/// Emits a `require` asserting that `len_expr` fits in the prefix type `length_type`, so that
+/// the cast in [`length_cast`] does not truncate it or wrap it to a negative value. Only the
+/// default `uint256` prefix needs no check. An `intN` prefix, including `int256`, must stay within
+/// the positive range of `intN`, because a larger value would wrap to a negative one.
+fn length_bound_guard(
+    fn_name: &str,
+    field_name: &str,
+    len_expr: &str,
+    length_type: LengthType,
+) -> String {
+    if length_type == LengthType::Uint(32) {
+        return String::new();
+    }
+    let ty = length_type.name();
+    let bound = match length_type {
+        LengthType::Uint(_) => format!("type({ty}).max"),
+        // `type(intN).max` is signed, so it is reinterpreted as `uintN` before the comparison.
+        // Solidity forbids a direct conversion from `intN` to `uint256`, but the widening from
+        // `uintN` to `uint256` is implicit.
+        LengthType::Int(width) => format!("uint{}(type({ty}).max)", width * 8),
+    };
+    format!("\nrequire({len_expr} <= {bound}, \"{fn_name}: {field_name} length exceeds {ty}\");")
+}
+
+/// The check on the length or count `len_expr` of the field `field_name`, as its `length`
+/// annotation requires: an exact match for a constant, and a fit within the prefix otherwise.
+fn length_check(fn_name: &str, field_name: &str, len_expr: &str, length: &LengthSpec) -> String {
+    match length {
+        LengthSpec::Constant(expr) => length_guard(fn_name, field_name, len_expr, expr),
+        LengthSpec::Type(length_type) => {
+            length_bound_guard(fn_name, field_name, len_expr, *length_type)
+        }
+    }
 }
 
 /// The name of the generated pack function for the item called `item_name`: the `name`
@@ -157,22 +192,18 @@ pub fn pack_struct(
         } else {
             match field.ty.kind {
                 TypeKind::Elementary(ty) => {
-                    if let (LengthSpec::Constant(expr), Some(len_expr)) =
-                        (&length, dynamic_length(&accessor, ty))
-                    {
-                        body.push_str(&length_guard(&fn_name, &name, &len_expr, expr));
+                    if let Some(len_expr) = dynamic_length(&accessor, ty) {
+                        body.push_str(&length_check(&fn_name, &name, &len_expr, &length));
                     }
                     pack_elementary(&accessor, ty, &length)
                 }
                 TypeKind::Array(_) => {
-                    if let LengthSpec::Constant(expr) = &length {
-                        body.push_str(&length_guard(
-                            &fn_name,
-                            &name,
-                            &format!("{accessor}.length"),
-                            expr,
-                        ));
-                    }
+                    body.push_str(&length_check(
+                        &fn_name,
+                        &name,
+                        &format!("{accessor}.length"),
+                        &length,
+                    ));
                     let output = format!("{name}_bytes");
                     has_bytes_locals = true;
                     // this will need to be handled recursively
@@ -370,5 +401,55 @@ fn vis_prefix(visibility: &str) -> String {
         String::new()
     } else {
         format!("{visibility} ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_uint256_length_is_not_checked() {
+        assert_eq!(
+            length_bound_guard("packFoo", "data", "data.length", LengthType::Uint(32)),
+            ""
+        );
+        assert_eq!(
+            length_bound_guard("packFoo", "data", "data.length", LengthType::Int(32)),
+            "\nrequire(data.length <= uint256(type(int256).max), \"packFoo: data length exceeds int256\");"
+        );
+    }
+
+    #[test]
+    fn unsigned_length_is_bounded_by_its_maximum() {
+        assert_eq!(
+            length_bound_guard("packFoo", "data", "data.length", LengthType::Uint(1)),
+            "\nrequire(data.length <= type(uint8).max, \"packFoo: data length exceeds uint8\");"
+        );
+        assert_eq!(
+            length_bound_guard("packFoo", "items", "items.length", LengthType::Uint(4)),
+            "\nrequire(items.length <= type(uint32).max, \"packFoo: items length exceeds uint32\");"
+        );
+    }
+
+    #[test]
+    fn signed_length_is_bounded_by_the_positive_range() {
+        assert_eq!(
+            length_bound_guard("packFoo", "data", "data.length", LengthType::Int(1)),
+            "\nrequire(data.length <= uint8(type(int8).max), \"packFoo: data length exceeds int8\");"
+        );
+    }
+
+    #[test]
+    fn constant_length_is_checked_for_equality() {
+        assert_eq!(
+            length_check(
+                "packFoo",
+                "data",
+                "data.length",
+                &LengthSpec::Constant("32".to_string())
+            ),
+            "\nrequire(data.length == (32), \"packFoo: invalid data length\");"
+        );
     }
 }

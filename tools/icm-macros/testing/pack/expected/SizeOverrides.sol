@@ -22,11 +22,16 @@ library PackMethods {
         address[] Pair;
         // #[pack(length=32, method="abi.encodePacked")]
         bytes ParsedHash;
+        // #[pack(length=int8)]
+        bytes Signed;
     }
 
     function packDynamicStruct(DynamicStruct memory obj) public pure returns (bytes memory) {
         /* solhint-disable var-name-mixedcase */
 
+        require(obj.Bytes.length <= type(uint8).max, "packDynamicStruct: Bytes length exceeds uint8");
+        require(bytes(obj.String).length <= type(uint16).max, "packDynamicStruct: String length exceeds uint16");
+        require(obj.Addresses.length <= type(uint32).max, "packDynamicStruct: Addresses length exceeds uint32");
         bytes memory Addresses_bytes;
         require(obj.Hash.length == (Lengths.HASH_LENGTH), "packDynamicStruct: invalid Hash length");
         require(bytes(obj.Tag).length == (3), "packDynamicStruct: invalid Tag length");
@@ -34,6 +39,7 @@ library PackMethods {
         bytes memory Pair_bytes;
         bytes memory ParsedHash_bytes = abi.encodePacked(obj.ParsedHash);
         require(ParsedHash_bytes.length == (32), "packDynamicStruct: invalid ParsedHash length");
+        require(obj.Signed.length <= uint8(type(int8).max), "packDynamicStruct: Signed length exceeds int8");
         {
             uint256 Addresses_0_count = obj.Addresses.length;
             Addresses_bytes = abi.encodePacked(uint32(Addresses_0_count));
@@ -64,7 +70,8 @@ library PackMethods {
             abi.encodePacked(obj.Hash),
             abi.encodePacked(obj.Tag),
             Pair_bytes,
-            ParsedHash_bytes
+            ParsedHash_bytes,
+            abi.encodePacked(int8(int256(obj.Signed.length)), obj.Signed)
         );
         /* solhint-enable var-name-mixedcase */
     }
